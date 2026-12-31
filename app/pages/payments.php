@@ -139,25 +139,25 @@ $pageSubtitle = 'ثبت دریافتی‌ها، مشاهده شهریه معوق
     <div class="stat stat-emerald">
         <span class="stat-icon"><?= icon('payments') ?></span>
         <span class="stat-label">دریافتی بازه انتخابی</span>
-        <span class="stat-value"><?= money($sum, false) ?></span>
+        <span class="stat-value"><?= money($sum) ?></span>
         <span class="stat-meta"><?= fa_num($total) ?> تراکنش</span>
     </div>
     <div class="stat stat-blue">
         <span class="stat-icon"><?= icon('calendar') ?></span>
         <span class="stat-label">دریافتی امروز</span>
-        <span class="stat-value"><?= money($todayIncome, false) ?></span>
+        <span class="stat-value"><?= money($todayIncome) ?></span>
         <span class="stat-meta"><?= e(jdate_long(today_iso(), true)) ?></span>
     </div>
     <div class="stat stat-violet">
         <span class="stat-icon"><?= icon('reports') ?></span>
         <span class="stat-label">درآمد ماه جاری</span>
-        <span class="stat-value"><?= money($monthIncome, false) ?></span>
+        <span class="stat-value"><?= money($monthIncome) ?></span>
         <span class="stat-meta">از ابتدای ماه میلادی جاری</span>
     </div>
     <div class="stat stat-rose">
         <span class="stat-icon"><?= icon('alert') ?></span>
         <span class="stat-label">شهریه معوق</span>
-        <span class="stat-value"><?= money($unpaidTotal, false) ?></span>
+        <span class="stat-value"><?= money($unpaidTotal) ?></span>
         <span class="stat-meta"><?= fa_num($debtors) ?> ورزشکار بدهکار</span>
     </div>
 </div>
@@ -215,7 +215,7 @@ $pageSubtitle = 'ثبت دریافتی‌ها، مشاهده شهریه معوق
                     <tr>
                         <th>ورزشکار</th>
                         <th>تاریخ</th>
-                        <th>مبلغ</th>
+                        <th>مبلغ (<?= e(setting('currency', 'تومان')) ?>)</th>
                         <th class="hide-sm">نوع</th>
                         <th class="hide-sm">روش</th>
                         <th class="hide-sm">بابت</th>

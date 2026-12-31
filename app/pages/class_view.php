@@ -153,8 +153,8 @@ $pageActions .= '<button class="btn btn-outline btn-sm" type="button" data-print
 <div class="mini-stats mb-2">
     <div class="mini-stat"><strong><?= fa_num(count($activeEnrollments)) ?>/<?= fa_num($class['capacity']) ?></strong><span>ظرفیت کلاس</span></div>
     <div class="mini-stat"><strong><?= fa_num(count($sessions)) ?></strong><span>جلسه ثبت‌شده</span></div>
-    <div class="mini-stat"><strong><?= money($class['fee'], false) ?></strong><span>شهریه ماهانه</span></div>
-    <div class="mini-stat"><strong><?= money($totalPaid, false) ?></strong><span>دریافتی</span></div>
+    <div class="mini-stat"><strong><?= money($class['fee']) ?></strong><span>شهریه ماهانه</span></div>
+    <div class="mini-stat"><strong><?= money($totalPaid) ?></strong><span>دریافتی</span></div>
     <div class="mini-stat"><strong style="color:var(--danger)"><?= money(max(0, $totalFee - $totalPaid), false) ?></strong><span>مانده شهریه</span></div>
 </div>
 

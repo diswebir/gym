@@ -147,7 +147,7 @@ $pageActions = '<button class="btn btn-outline btn-sm" type="button" data-print>
     <div class="stat stat-emerald">
         <span class="stat-icon"><?= icon('payments') ?></span>
         <span class="stat-label">مجموع درآمد</span>
-        <span class="stat-value"><?= money($income, false) ?></span>
+        <span class="stat-value"><?= money($income) ?></span>
         <span class="stat-meta"><?= fa_num($paymentsCount) ?> تراکنش</span>
     </div>
     <div class="stat stat-blue">

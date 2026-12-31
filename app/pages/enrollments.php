@@ -187,7 +187,7 @@ $pageSubtitle = 'ثبت‌نام ورزشکاران در کلاس‌ها و پی
 <div class="mini-stats mb-2">
     <div class="mini-stat"><strong><?= fa_num($activeCount) ?></strong><span>ثبت‌نام فعال</span></div>
     <div class="mini-stat"><strong><?= fa_num($expiringCount) ?></strong><span>نزدیک به پایان</span></div>
-    <div class="mini-stat"><strong style="color:var(--danger)"><?= money($debtTotal, false) ?></strong><span>شهریه معوق</span></div>
+    <div class="mini-stat"><strong style="color:var(--danger)"><?= money($debtTotal) ?></strong><span>شهریه معوق</span></div>
     <div class="mini-stat"><strong><?= fa_num($total) ?></strong><span>نتیجه فیلتر</span></div>
 </div>
 
@@ -248,7 +248,7 @@ $pageSubtitle = 'ثبت‌نام ورزشکاران در کلاس‌ها و پی
                         <th>ورزشکار</th>
                         <th>کلاس</th>
                         <th class="hide-sm">بازه</th>
-                        <th>شهریه / مانده</th>
+                        <th>شهریه / مانده (<?= e(setting('currency', 'تومان')) ?>)</th>
                         <th>وضعیت</th>
                         <th></th>
                     </tr>

@@ -146,7 +146,7 @@ $pageSubtitle = 'کلاس‌ها، برنامه هفتگی و ظرفیت هر ک
                     <th>مربی</th>
                     <th class="hide-sm">برنامه</th>
                     <th>ظرفیت</th>
-                    <th>شهریه</th>
+                    <th>شهریه (<?= e(setting('currency', 'تومان')) ?>)</th>
                     <th>وضعیت</th>
                     <th></th>
                 </tr>

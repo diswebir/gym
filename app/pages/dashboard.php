@@ -171,20 +171,21 @@ foreach ($classesToday as $c) {
         <div class="stat stat-amber">
             <span class="stat-icon"><?= icon('payments') ?></span>
             <span class="stat-label">درآمد ماه جاری</span>
-            <span class="stat-value"><?= money($incomeThisMonth, false) ?></span>
+            <span class="stat-value"><?= money($incomeThisMonth) ?></span>
             <span class="stat-meta">
-                <?php if ($incomeDelta >= 0): ?>
-                    <span class="up"><?= icon('progress') ?> <?= fa_num(abs($incomeDelta), 0) ?>٪ رشد</span>
+                <?php if ($incomeLastMonth <= 0): ?>
+                    <span class="muted"><?= icon('payments') ?> ماه قبل دریافتی ثبت نشده</span>
+                <?php elseif ($incomeDelta >= 0): ?>
+                    <span class="up"><?= icon('progress') ?> <?= fa_num(abs($incomeDelta), 0) ?>٪ رشد</span> نسبت به ماه قبل
                 <?php else: ?>
-                    <span class="down"><?= fa_num(abs($incomeDelta), 0) ?>٪ کاهش</span>
+                    <span class="down"><?= icon('progress') ?> <?= fa_num(abs($incomeDelta), 0) ?>٪ کاهش</span> نسبت به ماه قبل
                 <?php endif; ?>
-                نسبت به ماه قبل
             </span>
         </div>
         <div class="stat stat-rose">
             <span class="stat-icon"><?= icon('alert') ?></span>
             <span class="stat-label">شهریه معوق</span>
-            <span class="stat-value"><?= money($unpaid, false) ?></span>
+            <span class="stat-value"><?= money($unpaid) ?></span>
             <span class="stat-meta"><?= icon('enroll') ?> از ثبت‌نام‌های فعال</span>
         </div>
     <?php endif; ?>

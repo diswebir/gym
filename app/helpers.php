@@ -159,7 +159,7 @@ function money($amount, bool $withUnit = true): string
     if (!$withUnit) {
         return $formatted;
     }
-    return $formatted . ' ' . setting('currency', 'تومان');
+    return $formatted . ' <small class="cur">' . e(setting('currency', 'تومان')) . '</small>';
 }
 
 function percent($part, $total, int $decimals = 0): string

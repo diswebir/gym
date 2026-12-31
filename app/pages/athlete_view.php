@@ -295,11 +295,11 @@ $pageActions = (has_cap('edit') ? '<a class="btn btn-outline btn-sm" href="' . e
         <span>آخرین امتیاز</span>
     </div>
     <div class="mini-stat">
-        <strong><?= money($totalPaid, false) ?></strong>
+        <strong><?= money($totalPaid) ?></strong>
         <span>مجموع پرداخت</span>
     </div>
     <div class="mini-stat">
-        <strong style="color:<?= $debt > 0 ? 'var(--danger)' : 'var(--emerald-dark)' ?>"><?= money($debt, false) ?></strong>
+        <strong style="color:<?= $debt > 0 ? 'var(--danger)' : 'var(--emerald-dark)' ?>"><?= money($debt) ?></strong>
         <span>بدهی</span>
     </div>
 </div>
@@ -455,7 +455,7 @@ $pageActions = (has_cap('edit') ? '<a class="btn btn-outline btn-sm" href="' . e
                             <th>کلاس</th>
                             <th>مربی</th>
                             <th class="hide-sm">بازه ثبت‌نام</th>
-                            <th>شهریه</th>
+                            <th>شهریه (<?= e(setting('currency', 'تومان')) ?>)</th>
                             <th>پرداخت‌شده</th>
                             <th>مانده</th>
                             <th>وضعیت</th>
@@ -675,10 +675,10 @@ $pageActions = (has_cap('edit') ? '<a class="btn btn-outline btn-sm" href="' . e
     <?php elseif ($tab === 'payments' && has_cap('finance')): ?>
         <div class="card-body">
             <div class="mini-stats mb-3">
-                <div class="mini-stat"><strong><?= money($totalFee - $totalDiscount, false) ?></strong><span>کل شهریه</span></div>
-                <div class="mini-stat"><strong><?= money($totalSettled, false) ?></strong><span>تسویه‌شده</span></div>
-                <div class="mini-stat"><strong style="color:var(--danger)"><?= money($debt, false) ?></strong><span>مانده بدهی</span></div>
-                <div class="mini-stat"><strong><?= money($totalPaid, false) ?></strong><span>مجموع دریافتی</span></div>
+                <div class="mini-stat"><strong><?= money($totalFee - $totalDiscount) ?></strong><span>کل شهریه</span></div>
+                <div class="mini-stat"><strong><?= money($totalSettled) ?></strong><span>تسویه‌شده</span></div>
+                <div class="mini-stat"><strong style="color:var(--danger)"><?= money($debt) ?></strong><span>مانده بدهی</span></div>
+                <div class="mini-stat"><strong><?= money($totalPaid) ?></strong><span>مجموع دریافتی</span></div>
             </div>
 
             <details class="mb-3">
