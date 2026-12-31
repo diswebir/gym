@@ -83,3 +83,24 @@ php -S localhost:8000 -t .
 ## نسخه
 
 نسخه فعلی: **1.0.0**
+
+## تست خودکار و ZIP نصبی (GitHub Actions)
+
+- با هر **push** روی هر شاخه، workflow در `.github/workflows/ci.yml` اجرا می‌شود:
+  1. بررسی نحو PHP (نسخه‌های 8.1 تا 8.3)
+  2. اجرای تست‌های `tests/run.php` (نصب شِما و داده نمونه روی SQLite موقت، احراز هویت، توابع کمکی و کوئری‌ها)
+  3. ساخت فایل ZIP نصبی با `scripts/build_zip.py`
+- فایل نهایی در مخزن در مسیر **`instation/gym-club-manager.zip`** ذخیره می‌شود و همچنین به‌صورت Artifact در صفحه Actions قابل دانلود است.
+- ZIP شامل فایل‌های برنامه و ویزارد `install/` است؛ `config.php`، فایل‌های SQLite، پوشه `.git`، `tests` و `scripts` در آن نیستند.
+
+ساخت دستی ZIP:
+
+```bash
+python3 scripts/build_zip.py
+```
+
+تست دستی:
+
+```bash
+php tests/run.php
+```
