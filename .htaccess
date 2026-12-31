@@ -1,0 +1,27 @@
+# سامانه مدیریت باشگاه — تنظیمات Apache در ریشه
+Options -Indexes
+DirectoryIndex index.php
+
+<IfModule mod_rewrite.c>
+    RewriteEngine On
+    RewriteBase /
+
+    # فایل‌های استاتیک از داخل پوشه public
+    RewriteRule ^assets/(.*)$ public/assets/$1 [L]
+
+    # هدایت همه درخواست‌ها به index.php ریشه
+    RewriteRule ^(.*)$ index.php [L,QSA]
+</IfModule>
+
+# محافظت از پوشه‌های حساس و فایل‌ها
+<IfModule mod_authz_core.c>
+    <FilesMatch "\.(sqlite|lock|log|md|sql)$">
+        Require all denied
+    </FilesMatch>
+</IfModule>
+<IfModule !mod_authz_core.c>
+    <FilesMatch "\.(sqlite|lock|log|md|sql)$">
+        Order allow,deny
+        Deny from all
+    </FilesMatch>
+</IfModule>

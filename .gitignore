@@ -1,0 +1,8 @@
+# فایل‌های محلی و حساس (توسط ویزارد نصب یا اجرا ساخته می‌شوند)
+/storage/*.sqlite
+/storage/*.lock
+/storage/_sessions/
+/app/config.php
+.DS_Store
+Thumbs.db
+node_modules/
