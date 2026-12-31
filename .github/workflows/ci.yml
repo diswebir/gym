@@ -1,0 +1,91 @@
+name: CI
+
+# Every push on every branch: lint + end-to-end install test on PHP 8.0 and 8.3,
+# then build the installable zip and commit it to instation/ on the same branch.
+on:
+  push:
+    branches: ['**']
+    paths-ignore:
+      - 'instation/**'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  test:
+    name: Test (PHP ${{ matrix.php }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        php: ['8.0', '8.3']
+    services:
+      mariadb:
+        image: mariadb:10.11
+        env:
+          MARIADB_ROOT_PASSWORD: rootpass
+          MARIADB_DATABASE: gym_ci
+          MARIADB_USER: gym
+          MARIADB_PASSWORD: gympass
+        ports:
+          - 3306:3306
+        options: >-
+          --health-cmd="healthcheck.sh --connect --innodb_initialized"
+          --health-interval=5s --health-timeout=5s --health-retries=20
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: ${{ matrix.php }}
+          extensions: pdo_mysql, mbstring, gd, fileinfo
+          tools: none
+          coverage: none
+
+      - name: Lint (php -l)
+        run: bash tests/lint.sh
+
+      - name: End-to-end install test
+        env:
+          DB_HOST: 127.0.0.1
+          DB_PORT: '3306'
+          DB_NAME: gym_ci
+          DB_USER: gym
+          DB_PASS: gympass
+        run: bash tests/install_test.sh
+
+  release:
+    name: Build release zip -> instation/
+    needs: test
+    runs-on: ubuntu-latest
+    if: ${{ !contains(github.event.head_commit.message, '[skip ci]') }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.ref_name }}
+          fetch-depth: 0
+
+      - name: Build instation/gym.zip
+        run: bash tools/build-release.sh --instation
+
+      - name: Commit if the zip changed
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add instation/gym.zip instation/version.txt
+          if git diff --cached --quiet; then
+            echo "Release zip unchanged; nothing to commit."
+            exit 0
+          fi
+          git commit -m "build: update instation/gym.zip from ${GITHUB_SHA::7} [skip ci]"
+          for i in 1 2 3; do
+            git pull --rebase origin "${GITHUB_REF_NAME}" && git push origin "HEAD:${GITHUB_REF_NAME}" && exit 0
+            sleep 5
+          done
+          echo "Could not push the release zip" >&2
+          exit 1
