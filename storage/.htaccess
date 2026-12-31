@@ -1,0 +1,12 @@
+# فقط تصاویر پوشه uploads قابل دسترسی هستند؛ فایل‌های داده محافظت می‌شوند
+Options -Indexes
+
+<FilesMatch "(?i)\.(php|phtml|phar|cgi|pl|py|sh|sqlite|sqlite3|db|sql|log|lock|ini|bak|json)([-.][^\/]*)?$">
+    <IfModule mod_authz_core.c>
+        Require all denied
+    </IfModule>
+    <IfModule !mod_authz_core.c>
+        Order allow,deny
+        Deny from all
+    </IfModule>
+</FilesMatch>

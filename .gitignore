@@ -1,0 +1,20 @@
+# فایل پیکربندی که ویزارد نصب می‌سازد (شامل اطلاعات دیتابیس)
+/config/config.php
+
+# پایگاه داده و فایل‌های موقت
+/storage/*.sqlite
+/storage/*.sqlite-*
+/storage/*.db
+/storage/*.log
+
+# فایل‌های آپلودی کاربران (به جز فایل محافظ پوشه)
+/storage/uploads/*
+!/storage/uploads/.htaccess
+!/storage/uploads/.gitkeep
+
+# سیستم‌عامل و ادیتور
+.DS_Store
+Thumbs.db
+*.swp
+.idea/
+.vscode/
