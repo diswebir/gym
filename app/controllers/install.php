@@ -56,7 +56,7 @@ function handle_install_database()
             if ($driver === 'mysql' && ($database === '' || $username === '' || $host === '')) {
                 $error = 'لطفاً نام پایگاه داده، نام کاربری و سرور را وارد کنید.';
             } else {
-                $sqlitePath = APP_ROOT . '/storage/gym.sqlite';
+                $sqlitePath = (defined('STORAGE_PATH') ? STORAGE_PATH : APP_ROOT . '/storage') . '/gym.sqlite';
                 if ($driver === 'sqlite') {
                     $sqliteDir = dirname($sqlitePath);
                     if (!is_dir($sqliteDir)) {
@@ -108,7 +108,7 @@ function handle_install_database()
         with_input($old);
     }
 
-    $lockExists = is_file(APP_ROOT . '/storage/installed.lock');
+    $lockExists = is_file((defined('STORAGE_PATH') ? STORAGE_PATH : APP_ROOT . '/storage') . '/installed.lock');
     view_plain('install/database', array(
         'error' => $error,
         'mysqlAvailable' => $mysqlAvailable,
@@ -119,7 +119,7 @@ function handle_install_database()
 
 function handle_install_admin()
 {
-    if (!is_file(APP_ROOT . '/app/config.php')) {
+    if (!is_file(defined('CONFIG_PATH') ? CONFIG_PATH : APP_ROOT . '/app/config.php')) {
         redirect('install');
     }
     $error = null;
@@ -195,6 +195,8 @@ function handle_install_finish()
     $done = !empty($_SESSION['_install_done']);
     if ($done) {
         unset($_SESSION['user_id']);
+        // صفحه پایان فقط یک بار پس از نصب نمایش داده می‌شود
+        unset($_SESSION['_install_done']);
     }
     view_plain('install/finish', array('done' => $done));
 }

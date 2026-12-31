@@ -185,23 +185,31 @@ function handle_reports()
 /** خروجی CSV با پشتیبانی UTF-8 برای اکسل */
 function reports_csv_download($filename, array $headers, array $rows)
 {
-    if (ob_get_level() > 0) {
-        @ob_end_clean();
-    }
-    header('Content-Type: text/csv; charset=utf-8');
-    header('Content-Disposition: attachment; filename="' . $filename . '"');
-    header('Pragma: no-cache');
-    header('Expires: 0');
-    $out = fopen('php://output', 'w');
-    // BOM برای نمایش صحیح فارسی در اکسل
-    fwrite($out, "\xEF\xBB\xBF");
+    // ساخت کل خروجی در حافظه تا در هاست‌هایی که output buffering دارند
+    // (یا gzip) خروجی به‌طور کامل و با BOM ارسال شود
+    $csv = "\xEF\xBB\xBF";
+    $handle = fopen('php://temp', 'r+');
     if ($headers) {
-        fputcsv($out, $headers, ',', '"', '\\');
+        fputcsv($handle, $headers, ',', '"', '\\');
     }
     foreach ($rows as $row) {
-        fputcsv($out, $row, ',', '"', '\\');
+        fputcsv($handle, $row, ',', '"', '\\');
     }
-    fclose($out);
+    rewind($handle);
+    $csv .= stream_get_contents($handle);
+    fclose($handle);
+
+    while (ob_get_level() > 0) {
+        @ob_end_clean();
+    }
+    if (!headers_sent()) {
+        header('Content-Type: text/csv; charset=utf-8');
+        header('Content-Disposition: attachment; filename="' . $filename . '"');
+        header('Content-Length: ' . strlen($csv));
+        header('Pragma: no-cache');
+        header('Expires: 0');
+    }
+    echo $csv;
     exit;
 }
 

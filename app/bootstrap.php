@@ -7,9 +7,7 @@ if (!defined('APP_ROOT')) {
     exit;
 }
 
-if (!defined('APP_VERSION')) {
-    define('APP_VERSION', '1.0.0');
-}
+require_once APP_ROOT . '/app/version.php';
 
 date_default_timezone_set('Asia/Tehran');
 mb_internal_encoding('UTF-8');
@@ -18,10 +16,23 @@ require_once APP_ROOT . '/app/helpers.php';
 require_once APP_ROOT . '/app/db.php';
 require_once APP_ROOT . '/app/auth.php';
 
+/**
+ * مسیر پوشه storage
+ * در حالت تست (توسط تست‌ها قبل از لود شدن برنامه تعریف می‌شود) می‌تواند به پوشه موقت
+ * اشاره کند تا داده‌های اصلی دست‌نخورده بمانند.
+ */
+if (!defined('STORAGE_PATH')) {
+    define('STORAGE_PATH', APP_ROOT . '/storage');
+}
+
+if (!defined('CONFIG_PATH')) {
+    define('CONFIG_PATH', APP_ROOT . '/app/config.php');
+}
+
 /** آیا سامانه نصب شده است؟ */
 function is_installed()
 {
-    if (is_file(APP_ROOT . '/storage/installed.lock')) {
+    if (is_file(STORAGE_PATH . '/installed.lock')) {
         return true;
     }
     return false;

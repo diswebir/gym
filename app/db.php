@@ -18,7 +18,7 @@ class Database
     public static function config()
     {
         if (empty(self::$config)) {
-            $file = APP_ROOT . '/app/config.php';
+            $file = (defined('CONFIG_PATH') ? CONFIG_PATH : APP_ROOT . '/app/config.php');
             if (is_file($file)) {
                 self::$config = require $file;
             } else {
@@ -30,7 +30,7 @@ class Database
                     'username' => '',
                     'password' => '',
                     'charset' => 'utf8mb4',
-                    'sqlite_path' => APP_ROOT . '/storage/gym.sqlite',
+                    'sqlite_path' => (defined('STORAGE_PATH') ? STORAGE_PATH : APP_ROOT . '/storage') . '/gym.sqlite',
                 );
             }
         }
@@ -59,7 +59,7 @@ class Database
         );
 
         if (self::$driver === 'sqlite') {
-            $path = isset($config['sqlite_path']) ? $config['sqlite_path'] : APP_ROOT . '/storage/gym.sqlite';
+            $path = isset($config['sqlite_path']) ? $config['sqlite_path'] : (defined('STORAGE_PATH') ? STORAGE_PATH : APP_ROOT . '/storage') . '/gym.sqlite';
             self::$pdo = new PDO('sqlite:' . $path, null, null, $options);
             self::$pdo->exec('PRAGMA foreign_keys = ON');
         } else {
@@ -76,6 +76,14 @@ class Database
     public static function pdo()
     {
         return self::connect();
+    }
+
+    /** بازنشانی اتصال و حافظه موقت (برای تست‌ها یا تغییر پیکربندی) */
+    public static function reset()
+    {
+        self::$pdo = null;
+        self::$settings = null;
+        self::$config = array();
     }
 
     /** تست اتصال با پارامترهای دلخواه (برای نصب) */

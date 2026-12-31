@@ -6,3 +6,5 @@
 .DS_Store
 Thumbs.db
 node_modules/
+# خروجی موقت اسکریپت بسته‌بندی (خودِ بسته در پوشه instation نگهداری می‌شود)
+/dist/

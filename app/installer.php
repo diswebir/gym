@@ -56,10 +56,11 @@ function install_requirements()
         'detail' => $writeApp ? 'قابل نوشتن' : 'قابل نوشتن نیست — دسترسی 755 یا 775 بدهید',
     );
 
-    if (!is_dir(APP_ROOT . '/storage')) {
-        @mkdir(APP_ROOT . '/storage', 0755, true);
+    $storage = (defined('STORAGE_PATH') ? STORAGE_PATH : APP_ROOT . '/storage');
+    if (!is_dir($storage)) {
+        @mkdir($storage, 0755, true);
     }
-    $writeStorage = is_dir(APP_ROOT . '/storage') && is_writable(APP_ROOT . '/storage');
+    $writeStorage = is_dir($storage) && is_writable($storage);
     $checks[] = array(
         'label' => 'قابلیت نوشتن در پوشه storage',
         'ok' => $writeStorage,
@@ -118,7 +119,7 @@ function install_run_schema(PDO $pdo, $driver)
 /** ذخیره فایل پیکربندی */
 function install_write_config(array $config)
 {
-    $file = APP_ROOT . '/app/config.php';
+    $file = (defined('CONFIG_PATH') ? CONFIG_PATH : APP_ROOT . '/app/config.php');
     $lines = array();
     $lines[] = '<?php';
     $lines[] = '/**';
@@ -152,9 +153,10 @@ function install_write_config(array $config)
 /** نوشتن قفل نصب */
 function install_write_lock()
 {
-    $file = APP_ROOT . '/storage/installed.lock';
-    if (!is_dir(APP_ROOT . '/storage')) {
-        @mkdir(APP_ROOT . '/storage', 0755, true);
+    $storage = (defined('STORAGE_PATH') ? STORAGE_PATH : APP_ROOT . '/storage');
+    $file = $storage . '/installed.lock';
+    if (!is_dir($storage)) {
+        @mkdir($storage, 0755, true);
     }
     $data = array('installed_at' => date('c'), 'version' => APP_VERSION);
     @file_put_contents($file, json_encode($data));

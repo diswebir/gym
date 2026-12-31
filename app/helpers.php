@@ -205,7 +205,7 @@ function fmt_num($value, $decimals = 0)
     if ($value === null || $value === '') {
         return '—';
     }
-    return fa_num(number_format((float) $value, $decimals, '.', ','));
+    return fa_num(str_replace('.', '٫', number_format((float) $value, $decimals, '.', ',')));
 }
 
 function fmt_money($value)
@@ -421,7 +421,11 @@ function normalize_days($value)
     $list = is_array($value) ? $value : explode(',', (string) $value);
     $clean = array();
     foreach ($list as $d) {
-        $d = (int) en_digits(trim((string) $d));
+        $d = trim(en_digits((string) $d));
+        if ($d === '' || !ctype_digit($d)) {
+            continue;
+        }
+        $d = (int) $d;
         if ($d >= 0 && $d <= 6 && !in_array($d, $clean, true)) {
             $clean[] = $d;
         }

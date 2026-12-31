@@ -15,9 +15,11 @@ $routesActive = array(
     'settings' => array('settings'),
     'progress' => array('progress_form'),
 );
-function nav_active($group, $route, $routesActive)
-{
-    return in_array($route, $routesActive[$group], true) ? ' active' : '';
+if (!function_exists('nav_active')) {
+    function nav_active($group, $route, $routesActive)
+    {
+        return (isset($routesActive[$group]) && in_array($route, $routesActive[$group], true)) ? ' active' : '';
+    }
 }
 ?>
 <!DOCTYPE html>

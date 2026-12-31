@@ -6,19 +6,30 @@
 function current_user()
 {
     static $user = null;
-    static $loaded = false;
-    if (!$loaded) {
-        $loaded = true;
-        $id = isset($_SESSION['user_id']) ? (int) $_SESSION['user_id'] : 0;
+    static $loadedKey = null;
+    $id = isset($_SESSION['user_id']) ? (int) $_SESSION['user_id'] : 0;
+    $reset = isset($_SESSION['_auth_reset']) ? (string) $_SESSION['_auth_reset'] : '';
+    $key = $id . '|' . $reset;
+    if ($loadedKey !== $key) {
+        $loadedKey = $key;
+        $user = null;
         if ($id > 0) {
             $row = db_one('SELECT * FROM users WHERE id = ? AND is_active = 1', array($id));
             if ($row) {
                 $user = $row;
-                return $user;
             }
         }
     }
     return $user;
+}
+
+/** پاک کردن حافظه موقت کاربر جاری (بعد از تغییر اطلاعات کاربر) */
+function reset_auth_cache()
+{
+    if (!isset($_SESSION['_auth_reset'])) {
+        $_SESSION['_auth_reset'] = 0;
+    }
+    $_SESSION['_auth_reset'] = (int) $_SESSION['_auth_reset'] + 1;
 }
 
 function is_logged_in()
@@ -66,7 +77,9 @@ function attempt_login($username, $password)
         return 'نام کاربری یا رمز عبور نادرست است.';
     }
     // بازتولید شناسه نشست برای جلوگیری از session fixation
-    session_regenerate_id(true);
+    if (!headers_sent()) {
+        session_regenerate_id(true);
+    }
     $_SESSION['user_id'] = (int) $user['id'];
     db_update('users', array('last_login_at' => date('Y-m-d H:i:s')), 'id = ?', array((int) $user['id']));
     return null;
@@ -75,11 +88,13 @@ function attempt_login($username, $password)
 function logout()
 {
     $_SESSION = array();
-    if (ini_get('session.use_cookies')) {
+    if (ini_get('session.use_cookies') && !headers_sent()) {
         $p = session_get_cookie_params();
         setcookie(session_name(), '', time() - 42000, $p['path'], $p['domain'], $p['secure'], $p['httponly']);
     }
-    session_destroy();
+    if (session_status() === PHP_SESSION_ACTIVE) {
+        session_destroy();
+    }
 }
 
 /** الزام ورود */

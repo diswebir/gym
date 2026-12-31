@@ -1,0 +1,208 @@
+name: 🧪 تست و بسته نصبی
+
+# ---------------------------------------------------------------------
+# هر بار که کدی روی هر شاخه‌ای به ریپازیتوری push شود (یا Pull Request
+# باز/به‌روز شود) این ورک‌فلو اجرا می‌شود:
+#   ۱) تست‌های واحد و یکپارچه (PHP 7.4 و 8.2 و 8.3) + بررسی سینتکس
+#   ۲) تست دود (اجرای واقعی سامانه با سرور داخلی PHP + cURL)
+#   ۳) ساخت بسته نصبی (فایل ZIP) و قرار دادن آن در پوشه instation
+# ---------------------------------------------------------------------
+on:
+  push:
+    branches:
+      - '**'
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  # ===================================================================
+  # ۱) تست‌های واحد و یکپارچه + بررسی سینتکس
+  # ===================================================================
+  tests:
+    name: تست‌ها (PHP ${{ matrix.php }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        php: ['7.4', '8.2', '8.3']
+    steps:
+      - name: دریافت کد
+        uses: actions/checkout@v4
+
+      - name: راه‌اندازی PHP
+        uses: shivammathur/setup-php@v2
+        with:
+          php-version: ${{ matrix.php }}
+          extensions: pdo_sqlite, pdo_mysql, mbstring, json, zip, curl
+          coverage: none
+          tools: none
+
+      - name: نمایش نسخه PHP
+        run: php -v
+
+      - name: بررسی سینتکس همه فایل‌های PHP (lint)
+        run: |
+          set -e
+          find app public tests -name '*.php' -print0 | xargs -0 -n1 -P4 php -l > /dev/null
+          php -l index.php > /dev/null
+          echo "✔ همه فایل‌های PHP بدون خطای سینتکس هستند"
+
+      - name: اجرای تست‌های واحد و یکپارچه
+        run: |
+          set -o pipefail
+          php tests/run.php 2>&1 | tee "test-report-php${{ matrix.php }}.txt"
+
+      - name: نگهداری گزارش تست
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: test-report-php${{ matrix.php }}
+          path: test-report-php${{ matrix.php }}.txt
+          retention-days: 14
+
+  # ===================================================================
+  # ۲) تست دود — اجرای واقعی سامانه و طی کردن مسیر کاربر
+  # ===================================================================
+  smoke:
+    name: تست دود (اجرای واقعی سامانه)
+    runs-on: ubuntu-latest
+    needs: tests
+    steps:
+      - name: دریافت کد
+        uses: actions/checkout@v4
+
+      - name: راه‌اندازی PHP
+        uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.2'
+          extensions: pdo_sqlite, pdo_mysql, mbstring, json, zip, curl
+          coverage: none
+          tools: none
+
+      - name: اجرای تست دود (نصب ویزارد، ورود، همه صفحات، ثبت داده، CSV)
+        run: bash scripts/smoke_test.sh
+
+  # ===================================================================
+  # ۳) ساخت بسته نصبی و قرار دادن فایل ZIP در پوشه instation
+  # ===================================================================
+  package:
+    name: ساخت بسته نصبی
+    runs-on: ubuntu-latest
+    needs: [tests, smoke]
+    steps:
+      - name: دریافت کد
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          ref: ${{ github.head_ref || github.ref_name }}
+
+      - name: راه‌اندازی PHP
+        uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.2'
+          extensions: pdo_sqlite, pdo_mysql, mbstring, json, zip
+          coverage: none
+          tools: none
+
+      - name: ساخت فایل زیپ نصبی
+        id: build
+        run: |
+          set -e
+          bash scripts/package.sh
+          ZIP_FILE="$(ls -1 dist/gym-management-*.zip | head -1)"
+          echo "zip_file=${ZIP_FILE}" >> "$GITHUB_OUTPUT"
+          VERSION="$(grep -oE "define\('APP_VERSION',[[:space:]]*'[^']+'" app/version.php | head -1 | sed -E "s/.*'([^']+)'$/\1/")"
+          echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
+          ls -lh "${ZIP_FILE}"
+
+      - name: آزمون سلامت بسته (استخراج زیپ، ساختار و سینتکس)
+        run: |
+          set -e
+          rm -rf /tmp/extracted && mkdir -p /tmp/extracted
+          unzip -q "${{ steps.build.outputs.zip_file }}" -d /tmp/extracted
+          # فایل‌های ضروری
+          for f in index.php .htaccess README.md INSTALL.txt \
+                   app/bootstrap.php app/db.php app/auth.php app/helpers.php \
+                   app/installer.php app/version.php app/schema_mysql.sql app/schema_sqlite.sql \
+                   app/config.example.php public/index.php public/.htaccess \
+                   public/assets/css/app.css public/assets/fonts/Vazirmatn-Regular.woff2 \
+                   storage/.gitkeep; do
+            test -f "/tmp/extracted/${f}" || { echo "فایل ضروری در بسته نیست: ${f}"; exit 1; }
+          done
+          # فایل‌های غیرمجاز
+          test ! -e /tmp/extracted/app/config.php
+          test ! -d /tmp/extracted/tests
+          test ! -d /tmp/extracted/scripts
+          test ! -d /tmp/extracted/dist
+          if find /tmp/extracted -name '*.sqlite' -o -name 'installed.lock' | grep -q .; then
+            echo "فایل حساس در بسته وجود دارد"; exit 1
+          fi
+          # سینتکس همه فایل‌های PHP بسته
+          find /tmp/extracted -name '*.php' -print0 | xargs -0 -n1 -P4 php -l > /dev/null
+          # آزمون نصب واقعی بسته: سرور داخلی PHP روی بسته استخراج‌شده و باز کردن ویزارد نصب
+          ( cd /tmp/extracted/public && php -S 127.0.0.1:8111 > /tmp/pkg-server.log 2>&1 ) &
+          PHP_PID=$!
+          for i in $(seq 1 40); do
+            curl -s -o /dev/null "http://127.0.0.1:8111/index.php?r=install" && break
+            sleep 0.25
+          done
+          curl -s -o /tmp/pkg-install.html -w '%{http_code}' "http://127.0.0.1:8111/index.php?r=install" > /tmp/pkg-code.txt
+          test "$(cat /tmp/pkg-code.txt)" = "200"
+          grep -q 'نصب سامانه مدیریت باشگاه' /tmp/pkg-install.html
+          grep -q 'شروع نصب' /tmp/pkg-install.html
+          kill "${PHP_PID}" 2>/dev/null || true
+          echo "✔ بسته نصبی سالم است، ساختار درستی دارد و ویزارد نصب روی آن اجرا می‌شود"
+
+      - name: قرار دادن فایل زیپ در پوشه instation
+        run: |
+          set -e
+          mkdir -p instation
+          cp "${{ steps.build.outputs.zip_file }}" instation/
+          # نگهداری حداکثر ۵ بسته آخر
+          ls -1t instation/gym-management-*.zip | tail -n +6 | xargs -r rm -f
+          ls -lh instation/
+
+      - name: افزودن ZIP به آرتیفکت‌های ورک‌فلو
+        uses: actions/upload-artifact@v4
+        with:
+          name: gym-management-${{ steps.build.outputs.version }}
+          path: ${{ steps.build.outputs.zip_file }}
+          retention-days: 30
+
+      - name: کامیت کردن بسته نصبی در پوشه instation
+        # فقط روی push (نه Pull Request) و نه وقتی خودِ ربات کامیت می‌کند
+        if: (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.actor != 'github-actions[bot]'
+        run: |
+          set -e
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A instation
+          if git diff --cached --quiet; then
+            echo "بسته نصبی قبلاً به‌روز است؛ کامیت جدیدی لازم نیست."
+          else
+            git commit -m "🤖 بسته نصبی نسخه ${{ steps.build.outputs.version }} به‌روزرسانی شد"
+            if git push; then
+              echo "✔ بسته نصبی در پوشه instation ثبت شد."
+            else
+              echo "::warning::امکان push بسته نصبی نبود (شاید شاخه محافظت‌شده است). فایل زیپ به‌عنوان آرتیفکت ورک‌فلو در دسترس است."
+            fi
+          fi
+
+      - name: خلاصه خروجی
+        run: |
+          {
+            echo "### 📦 بسته نصبی سامانه مدیریت باشگاه"
+            echo ""
+            echo "- **نسخه:** ${{ steps.build.outputs.version }}"
+            echo "- **فایل:** \`instation/$(basename "${{ steps.build.outputs.zip_file }}")\`"
+            echo "- **حجم:** $(du -h "${{ steps.build.outputs.zip_file }}" | cut -f1)"
+            echo ""
+            echo "فایل زیپ را در \`public_html\` هاست سی‌پنل استخراج کنید و ویزارد نصب را باز کنید."
+          } >> "$GITHUB_STEP_SUMMARY"

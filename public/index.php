@@ -6,10 +6,6 @@
 if (!defined('APP_ROOT')) {
     define('APP_ROOT', dirname(__DIR__));
 }
-if (!defined('APP_VERSION')) {
-    define('APP_VERSION', '1.0.0');
-}
-
 require_once APP_ROOT . '/app/bootstrap.php';
 
 start_session();
@@ -29,7 +25,12 @@ if (!is_installed()) {
         redirect('install');
     }
 } else {
-    if ($route === 'install' || $route === 'install_check' || $route === 'install_database' || $route === 'install_admin') {
+    $installRoutesLocked = array('install', 'install_check', 'install_database', 'install_admin');
+    // صفحه پایان نصب فقط بلافاصله پس از تکمیل نصب (نشانه _install_done در نشست) نمایش داده می‌شود
+    if ($route === 'install_finish' && empty($_SESSION['_install_done'])) {
+        redirect('dashboard');
+    }
+    if (in_array($route, $installRoutesLocked, true)) {
         redirect('dashboard');
     }
 }
