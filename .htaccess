@@ -1,0 +1,35 @@
+# Gym club manager - root .htaccess
+Options -Indexes
+DirectoryIndex index.php
+
+# Hide VCS/dot directories such as .git/ when deployed from a clone.
+<IfModule mod_alias.c>
+    RedirectMatch 404 "/\.(?!well-known/)"
+</IfModule>
+
+# Block hidden files (.git, .env, ...), backups and source/meta files.
+<FilesMatch "(^\.|\.(sql|md|sh|log|bak|dist|lock|tmp)$|^composer\.(json|lock)$)">
+    <IfModule mod_authz_core.c>
+        Require all denied
+    </IfModule>
+    <IfModule !mod_authz_core.c>
+        Order allow,deny
+        Deny from all
+    </IfModule>
+</FilesMatch>
+
+<IfModule mod_headers.c>
+    Header always set X-Content-Type-Options "nosniff"
+</IfModule>
+
+# Long cache for versioned static assets.
+<IfModule mod_expires.c>
+    ExpiresActive On
+    ExpiresByType font/woff2 "access plus 1 year"
+    ExpiresByType text/css "access plus 1 month"
+    ExpiresByType application/javascript "access plus 1 month"
+    ExpiresByType image/svg+xml "access plus 1 month"
+</IfModule>
+<IfModule mod_mime.c>
+    AddType font/woff2 .woff2
+</IfModule>

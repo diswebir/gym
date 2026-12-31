@@ -1,0 +1,11 @@
+/config/config.php
+/config/*.tmp
+/storage/install.lock
+/storage/uploads/*
+!/storage/uploads/.htaccess
+!/storage/uploads/index.html
+/storage/logs/*
+!/storage/logs/index.html
+/storage/sessions/
+/dist/
+.DS_Store
