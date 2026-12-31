@@ -1,0 +1,113 @@
+name: تست و ساخت بسته نصبی
+
+# هر بار که روی مخزن push انجام شود (هر شاخه‌ای) این ورق‌کار اجرا می‌شود:
+#   ۱) همه فایل‌های PHP از نظر سینتکس بررسی می‌شوند
+#   ۲) نصب خودکار (ویزارد) + ورود + همه صفحات + خروجی‌ها تست می‌شوند
+#   ۳) فایل zip نصبی ساخته و در پوشه instation/ همان شاخه ثبت (commit/push) می‌شود
+
+on:
+  push:
+    branches:
+      - '**'
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    name: تست سینتکس و اجرای کامل سامانه
+    runs-on: ubuntu-latest
+    steps:
+      - name: دریافت کد
+        uses: actions/checkout@v4
+
+      - name: نصب PHP
+        uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.2'
+          extensions: mbstring, pdo_sqlite, pdo_mysql, gd, zip, curl
+          coverage: none
+
+      - name: بررسی سینتکس همه فایل‌های PHP
+        run: |
+          fail=0
+          count=0
+          while IFS= read -r -d '' f; do
+            count=$((count + 1))
+            if ! out=$(php -l "$f" 2>&1); then
+              echo "::error file=$f::$out"
+              echo "$out"
+              fail=1
+            fi
+          done < <(find . -name '*.php' -not -path './instation/*' -print0)
+          echo "✔ $count فایل PHP بررسی شد"
+          exit $fail
+
+      - name: تست نصب، ورود، صفحات و خروجی‌ها
+        run: bash tests/smoke.sh
+
+      - name: نمایش وضعیت در صورت خطا
+        if: failure()
+        run: |
+          echo "تست‌ها ناموفق بودند؛ لاگ سرور PHP در مرحله قبل نمایش داده شده است."
+
+  package:
+    name: ساخت فایل zip و ثبت در پوشه instation
+    needs: test
+    if: github.event_name == 'push'
+    runs-on: ubuntu-latest
+    steps:
+      - name: دریافت کد
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: ساخت بسته نصبی
+        run: bash .github/scripts/build-package.sh
+
+      - name: بررسی محتوای بسته
+        run: |
+          test -f instation/gym-manager.zip
+          echo "اندازه بسته: $(du -h instation/gym-manager.zip | cut -f1)"
+          echo "تعداد فایل‌ها: $(unzip -l instation/gym-manager.zip | tail -1)"
+          if unzip -l instation/gym-manager.zip | grep -q 'config/config.php'; then
+            echo "::error::فایل حساس config/config.php داخل بسته است"
+            exit 1
+          fi
+          if unzip -l instation/gym-manager.zip | grep -q 'storage/database.sqlite'; then
+            echo "::error::فایل دیتابیس داخل بسته است"
+            exit 1
+          fi
+          for need in index.php login.php install/index.php app/bootstrap.php assets/css/app.css README.md; do
+            if ! unzip -l instation/gym-manager.zip | grep -q " $need$"; then
+              echo "::error::فایل ضروری $need در بسته نیست"
+              exit 1
+            fi
+          done
+          echo "✔ بسته سالم است"
+
+      - name: ثبت بسته در مخزن
+        run: |
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git add instation
+          if git diff --cached --quiet; then
+            echo "بسته بدون تغییر است؛ نیازی به commit نیست."
+            exit 0
+          fi
+          git commit -m "بسته نصبی به‌روزرسانی شد [skip ci]"
+          git push origin "HEAD:${{ github.ref_name }}" \
+            || echo "::warning::push بسته انجام نشد؛ دسترسی نوشتن شاخه را بررسی کنید."
+
+      - name: ذخیره بسته به‌عنوان artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: gym-manager-install
+          path: instation/gym-manager.zip
+          retention-days: 30
