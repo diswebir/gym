@@ -113,6 +113,7 @@ function handle_install_database()
         'error' => $error,
         'mysqlAvailable' => $mysqlAvailable,
         'sqliteAvailable' => $sqliteAvailable,
+        'lockExists' => $lockExists,
     ));
 }
 
