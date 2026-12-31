@@ -1,0 +1,10 @@
+/config.php
+/install/.installed
+/storage/*.sqlite
+/storage/*.sqlite-journal
+/storage/*.sqlite-wal
+/storage/*.sqlite-shm
+/storage/*.sql
+/var/
+*.log
+.DS_Store
