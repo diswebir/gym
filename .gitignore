@@ -1,0 +1,15 @@
+# Local installation and runtime data
+config/config.php
+storage/*.sqlite
+storage/*.sqlite-*
+storage/*.db
+storage/*.log
+storage/.user.ini
+
+# Development dependencies and generated files
+node_modules/
+vendor/
+*.zip
+# The final cPanel installer is intentionally tracked for GitHub users.
+!instation/gym-cpanel.zip
+.DS_Store

@@ -1,0 +1,1 @@
+<section class="empty-state"><span class="empty-icon">404</span><h2>صفحه پیدا نشد</h2><p>آدرس درخواست‌شده وجود ندارد یا جابه‌جا شده است.</p><a class="btn btn-primary" href="<?= e(url('dashboard')) ?>">بازگشت به داشبورد</a></section>
