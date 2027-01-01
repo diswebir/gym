@@ -524,6 +524,217 @@ with sync_playwright() as p:
         shot3(mqp, name)
     mq.close()
 
+    # ---------------- v4 (admin + portal + kiosk) ----------------
+    SH4 = os.environ.get("SHOTS4", os.path.join(SHOTS, "phase4"))
+    os.makedirs(SH4, exist_ok=True)
+
+    def shot4(pg, name, full=True):
+        pg.screenshot(path=os.path.join(SH4, name + ".png"), full_page=full)
+
+    def no_overflow(pg):
+        return not pg.evaluate("document.documentElement.scrollWidth > window.innerWidth + 1")
+
+    # plans: a session pack and a monthly plan
+    def make_plan(title, kind, days, price, sessions=""):
+        page.goto(u("plans/form"))
+        page.fill("#title", title); page.check(f"input[name=kind][value={kind}]")
+        page.fill("#duration_days", days)
+        if sessions:
+            page.fill("#sessions", sessions)
+        page.fill("#price", price)
+        page.click("form.panel button[type=submit]")
+    make_plan("بسته ۱۰ جلسه‌ای", "sessions", "۳۰", "۱۲۰۰۰۰۰", "۱۰")
+    check("v4: session pack plan saved", "ذخیره" in flash(page) or "r=plans" in page.url, flash(page))
+    make_plan("باشگاه ماهانه", "time", "30", "900000")
+    page.goto(u("plans"))
+    check("v4: plans list shows both plans", page.locator("text=بسته ۱۰ جلسه‌ای").count() >= 1 and page.locator("text=باشگاه ماهانه").count() >= 1)
+    shot4(page, "plans-desktop-light")
+
+    # sell the pack to Amir
+    page.goto(u("athletes/show", id=amir_id, tab="plans"))
+    page.locator("label.provider:has-text('بسته ۱۰ جلسه‌ای') input").check()
+    page.click("form[action*='plans/sell'] button[type=submit]")
+    check("v4: pack sold to athlete", "ثبت" in flash(page), flash(page))
+    check("v4: athlete plans tab shows 10 of 10 sessions", page.locator("text=۱۰ از ۱۰").count() >= 1 or page.locator("text=۱۰ جلسه").count() >= 1)
+    shot4(page, "athlete-plans-desktop")
+
+    # online payment settings: ZarinPal sandbox (the server rewrites gateway URLs to the local fake gateway)
+    page.goto(u("settings"))
+    page.check("#pay input[name=gateway][value=zarinpal]")
+    page.fill("#merchant", "1a2b3c4d-1111-4222-8333-123456789abc")
+    page.check("#pay input[name=sandbox]")
+    page.click("#pay button[type=submit]")
+    check("v4: ZarinPal sandbox enabled", page.locator("#pay .badge-active").count() == 1, flash(page))
+
+    # athlete pays online on a phone: pick the newest bill -> older bills are picked too (FIFO)
+    for theme in ("light", "dark"):
+        pc = browser.new_context(viewport={"width": 390, "height": 844}, device_scale_factor=2, is_mobile=True, has_touch=True, locale="fa-IR", color_scheme=theme)
+        pp = pc.new_page()
+        pp.on("console", lambda m: console_errors.append("portal4: " + m.text) if m.type == "error" else None)
+        pp.goto(u("portal/login")); pp.fill("#login", "0499370899"); pp.fill("#password", "Amir@2027"); pp.click("button[type=submit]")
+        pp.goto(u("portal/finance"))
+        check(f"v4: [{theme}] portal finance offers online payment", pp.locator("a[href*='portal/pay']").count() >= 1)
+        pp.goto(u("portal/pay"))
+        check(f"v4: [{theme}] pay page renders without horizontal overflow", pp.locator("[data-pay-form]").count() == 1 and no_overflow(pp))
+        shot4(pp, f"portal-pay-mobile-{theme}")
+        if theme == "dark":
+            pc.close()
+            continue
+        total_all = pp.inner_text("[data-pay-total]")
+        pp.check("input[name=mode][value=charges]")
+        boxes = pp.locator("[data-pay-charges] input[type=checkbox]")
+        n = boxes.count()
+        boxes.nth(n - 1).check()
+        picked = pp.evaluate("[...document.querySelectorAll('[data-pay-charges] input:checked')].length")
+        check("v4: choosing the newest bill selects every older one (FIFO preview)", picked == n, f"{picked}/{n}")
+        if n > 1:
+            boxes.nth(0).uncheck()
+            after = pp.evaluate("[...document.querySelectorAll('[data-pay-charges] input:checked')].length")
+            check("v4: unticking the oldest bill unticks the newer ones", after == 0, str(after))
+            boxes.nth(0).check()
+            part = pp.inner_text("[data-pay-total]")
+            check("v4: paying only the oldest bill lowers the total", part != total_all, f"{part} vs {total_all}")
+        shot4(pp, "portal-pay-charges-mobile-light")
+        with pp.expect_navigation(url=re.compile(r"r=pay/callback"), timeout=15000):
+            pp.click("[data-pay-btn]")
+        pp.wait_for_load_state()
+        check("v4: gateway round-trip -> success page", "پرداخت موفق بود" in pp.content(), pp.url)
+        check("v4: success page shows tracking number", pp.locator("text=شماره پیگیری").count() == 1)
+        shot4(pp, "portal-pay-result-mobile-light")
+        pp.click("a[href*='portal/receipt']")
+        check("v4: receipt shows online gateway method", "درگاه آنلاین" in pp.content())
+        pp.goto(u("portal/pay"))
+        check("v4: recent online attempts listed as paid", pp.locator(".badge-paid").count() >= 1)
+        pc.close()
+
+    # kiosk on a tablet: typed national code -> card -> check-in (deducts one session)
+    for theme in ("light", "dark"):
+        kc = browser.new_context(viewport={"width": 1024, "height": 768}, device_scale_factor=2, has_touch=True, locale="fa-IR", color_scheme=theme)
+        kp = kc.new_page()
+        kp.on("console", lambda m: console_errors.append("kiosk: " + m.text) if m.type == "error" else None)
+        kp.goto(u("auth/login")); kp.fill("#username", "admin"); kp.fill("#password", "Admin@12345"); kp.click("button[type=submit]")
+        kp.goto(u("kiosk"))
+        check(f"v4: [{theme}] kiosk opens in its own full-screen layout", kp.locator("[data-kiosk]").count() == 1 and no_overflow(kp))
+        shot4(kp, f"kiosk-idle-tablet-{theme}", full=False)
+        kp.click("[data-mode=typed]")
+        for d in "0499370899":
+            kp.click(f"[data-keypad] [data-key='{d}']")
+        check(f"v4: [{theme}] on-screen keypad types the code", kp.input_value("#kq").replace("۰", "0").replace("۴", "4").replace("۹", "9").replace("۳", "3").replace("۷", "7").replace("۸", "8") == "0499370899", kp.input_value("#kq"))
+        kp.click("#k-typed button[type=submit]")
+        kp.wait_for_selector(f".kcard[data-card='{amir_id}']", timeout=6000)
+        check(f"v4: [{theme}] typed national code finds the athlete card", kp.locator(".kcard input[name=membership_id]").count() >= 1)
+        shot4(kp, f"kiosk-card-tablet-{theme}", full=False)
+        if theme == "light":
+            kp.click("[data-checkin-btn]")
+            kp.wait_for_selector("[data-done]:not([hidden])", timeout=6000)
+            check("v4: kiosk check-in confirmed on screen", "امیر" in kp.inner_text("[data-done-name]"), kp.inner_text("[data-done]"))
+            shot4(kp, "kiosk-done-tablet-light", full=False)
+            kp.wait_for_selector("[data-done]", state="hidden", timeout=6000)
+            check("v4: kiosk resets to idle after check-in", kp.locator(".kiosk-idle").count() == 1)
+            check("v4: today's counter went up", kp.inner_text("[data-today-count]") not in ("۰", "0"))
+        kc.close()
+    page.goto(u("athletes/show", id=amir_id, tab="plans"))
+    check("v4: one session deducted from the pack (9 of 10 left)", page.locator("text=۹ از ۱۰").count() >= 1)
+
+    # kiosk: uploaded photo of the card QR (decoded by the bundled jsQR)
+    page.goto(u("athletes/card", id=nilo_id))
+    svg = page.locator("svg.qr").evaluate("e => e.outerHTML")
+    qp = browser.new_page(viewport={"width": 420, "height": 420})
+    qp.set_content(f"<html><body style='margin:0;background:#fff;display:grid;place-items:center;height:100vh'><div style='width:340px;height:340px'>{svg}</div></body></html>")
+    qp.evaluate("document.querySelector('svg').setAttribute('width','340'); document.querySelector('svg').setAttribute('height','340')")
+    qr_png = os.path.join(SHOTS, "nilo-qr.png")
+    qp.screenshot(path=qr_png)
+    qp.close()
+    kc = browser.new_context(viewport={"width": 1024, "height": 768}, locale="fa-IR")
+    kp = kc.new_page()
+    kp.on("console", lambda m: console_errors.append("kiosk-qr: " + m.text) if m.type == "error" else None)
+    kp.goto(u("auth/login")); kp.fill("#username", "admin"); kp.fill("#password", "Admin@12345"); kp.click("button[type=submit]")
+    kp.goto(u("kiosk"))
+    kp.set_input_files("[data-qr-file]", qr_png)
+    try:
+        kp.wait_for_selector(f".kcard[data-card='{nilo_id}']", timeout=8000)
+        found = True
+    except Exception:
+        found = False
+    check("v4: uploaded QR image identifies the athlete (jsQR)", found, kp.inner_text("[data-result]")[:120])
+    if found:
+        cls = kp.locator(f".kcard input[name=class_id][value='{karate_id}']")
+        check("v4: kiosk card lists today's class for the QR athlete", cls.count() == 1)
+        if cls.count():
+            cls.check()
+        kp.click("[data-checkin-btn]")
+        kp.wait_for_selector("[data-done]:not([hidden]), .kcard-note", timeout=6000)
+        note = kp.locator(".kcard-note").all_inner_texts()
+        check("v4: QR check-in confirmed", not note and "نیلوفر" in kp.inner_text("[data-done-name]"), " ".join(note))
+    kp.goto(u("kiosk/today"))
+    check("v4: today's check-ins list both athletes", kp.locator("text=امیر").count() >= 1 and kp.locator("text=نیلوفر").count() >= 1)
+    kc.close()
+
+    # notifications bell: the online payment notified the admins
+    page.goto(u("dashboard"))
+    check("v4: bell shows unread count", page.locator("[data-bell-count]:not([hidden])").count() == 1, page.inner_text("[data-bell]"))
+    page.click("[data-bell]")
+    check("v4: notifications list the online payment", page.locator(".notif-payment").count() >= 1)
+    shot4(page, "notifications-desktop-light")
+    page.click("form[action*='notifications/read'] button:has-text('همه خوانده شد')")
+    page.wait_for_load_state()
+    check("v4: mark all read clears the bell", page.locator("[data-bell-count]:not([hidden])").count() == 0)
+    cnt = page.request.get(u("notifications/count"))
+    check("v4: count endpoint answers JSON", cnt.status == 200 and "json" in cnt.headers.get("content-type", ""), str(cnt.status))
+
+    # reports & payroll + CSV
+    page.goto(u("coaches"))
+    page.locator("tr:has-text('سارا محمدی') a[href*='coaches/form']").first.click()
+    page.select_option("#pay_mode", "session"); page.fill("#pay_rate", "۲۵۰۰۰۰")
+    page.click("form.form-grid button[type=submit]")
+    check("v4: coach pay rate saved", "ذخیره" in flash(page), flash(page))
+    for tab in ("attendance", "members", "revenue", "payroll"):
+        page.goto(u("analytics", tab=tab))
+        check(f"v4: reports tab {tab} renders", page.locator(".tab[aria-current=page]").count() == 1)
+        if tab in ("payroll", "revenue"):
+            shot4(page, f"reports-{tab}-desktop-light")
+    page.goto(u("analytics", tab="payroll"))
+    check("v4: payroll lists the coach with a statement link", page.locator("a[href*='analytics/statement']").count() >= 1)
+    for typ, head in [("payroll", "حق‌الزحمه"), ("revenue", "درآمد"), ("attendance", "نرخ حضور"), ("coaches", "مربی"), ("members", "ریزش")]:
+        r = page.request.get(u("analytics/csv", type=typ))
+        body = r.body().decode("utf-8", "replace")
+        check(f"v4: CSV {typ}: text/csv, BOM, Persian header", r.status == 200 and "csv" in r.headers.get("content-type", "") and body.startswith("\ufeff") and head in body.splitlines()[0],
+              f"{r.status} {r.headers.get('content-type')} {body[:60]!r}")
+    r = page.request.get(u("analytics/csv", type="nope"))
+    check("v4: unknown CSV type -> 404", r.status == 404, str(r.status))
+    st = page.locator("a[href*='analytics/statement']").first.get_attribute("href")
+    page.goto(st if st.startswith("http") else BASE + st.lstrip("./"))
+    check("v4: printable coach statement", page.locator("text=سارا محمدی").count() >= 1)
+    page.goto(u("pay/transactions"))
+    check("v4: admin sees the online transaction as paid", page.locator("text=موفق").count() >= 1)
+    shot4(page, "pay-transactions-desktop-light")
+
+    # PWA basics
+    mf = page.request.get(u("pwa/manifest", app="staff"))
+    check("v4: manifest served as JSON with icons", mf.status == 200 and "manifest+json" in mf.headers.get("content-type", "") and "icon-192" in mf.text(), str(mf.status))
+    sw = page.request.get(BASE + "sw.js")
+    check("v4: service worker script served", sw.status == 200 and "javascript" in sw.headers.get("content-type", ""), sw.headers.get("content-type", ""))
+    off = page.request.get(BASE + "offline.html")
+    check("v4: offline page available", off.status == 200 and "rtl" in off.text())
+
+    # dark desktop shots of reports + notifications
+    dk = browser.new_context(viewport={"width": 1366, "height": 860}, locale="fa-IR", color_scheme="dark")
+    dp = dk.new_page()
+    dp.goto(u("auth/login")); dp.fill("#username", "admin"); dp.fill("#password", "Admin@12345"); dp.click("button[type=submit]")
+    dp.evaluate("localStorage.removeItem('gym-theme')")
+    for r_, q_, name in [("analytics", {"tab": "payroll"}, "reports-payroll-desktop-dark"), ("analytics", {"tab": "revenue"}, "reports-revenue-desktop-dark"),
+                         ("notifications", {}, "notifications-desktop-dark"), ("plans", {}, "plans-desktop-dark"), ("pay/transactions", {}, "pay-transactions-desktop-dark")]:
+        dp.goto(u(r_, **q_))
+        shot4(dp, name)
+    dk.close()
+    mq4 = browser.new_context(viewport={"width": 390, "height": 844}, device_scale_factor=2, is_mobile=True, has_touch=True, locale="fa-IR")
+    m4 = mq4.new_page()
+    m4.goto(u("auth/login")); m4.fill("#username", "admin"); m4.fill("#password", "Admin@12345"); m4.click("button[type=submit]")
+    for r_, q_ in [("analytics", {"tab": "payroll"}), ("analytics", {"tab": "revenue"}), ("notifications", {}), ("plans", {}), ("pay/transactions", {}), ("kiosk", {})]:
+        m4.goto(u(r_, **q_))
+        check(f"v4: mobile {r_} {q_.get('tab', '')} has no horizontal overflow", no_overflow(m4))
+    mq4.close()
+
     with page.expect_navigation():
         page.click("form[action*='auth/logout'] button")
     check("logout", page.locator("#username").count() > 0)
