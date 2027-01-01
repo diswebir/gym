@@ -20,6 +20,11 @@ return [
     'nav.sms'         => 'پیامک',
     'nav.backup'      => 'پشتیبان و داده',
     'nav.audit'       => 'گزارش فعالیت‌ها',
+    'nav.kiosk'       => 'کیوسک ورود',
+    'nav.plans'       => 'اشتراک‌ها و بسته‌ها',
+    'nav.transactions' => 'پرداخت آنلاین',
+    'nav.analytics'   => 'تحلیل و حق‌الزحمه',
+    'nav.notifications' => 'اعلان‌ها',
 
     // Roles
     'role.admin' => 'مدیر',
@@ -57,8 +62,10 @@ return [
     'pay.card'     => 'کارت‌خوان',
     'pay.transfer' => 'کارت‌به‌کارت / حواله',
     'pay.other'    => 'سایر',
+    'pay.online'   => 'درگاه آنلاین',
     'charge.tuition' => 'شهریه',
     'charge.manual'  => 'دستی',
+    'charge.plan'    => 'اشتراک',
     'state.paid'    => 'پرداخت‌شده',
     'state.partial' => 'پرداخت ناقص',
     'state.unpaid'  => 'پرداخت‌نشده',

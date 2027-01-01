@@ -523,3 +523,66 @@ function partial(string $name, array $data = []): string
     require APP_PATH . '/views/partials/' . $name . '.php';
     return (string)ob_get_clean();
 }
+
+// ---------- Public (absolute) URLs (v4) ----------
+
+/**
+ * Detected public base: scheme + host + app folder of the current request ("https://club.ir/gym/").
+ * HTTP_HOST is client-supplied, so it is only a default; the admin can pin the real address in
+ * Settings (public_base_url), which QR codes, SMS links and the payment callback then use.
+ */
+function detected_base_url(): string
+{
+    $host = (string)($_SERVER['HTTP_HOST'] ?? 'localhost');
+    if (!preg_match('/^[A-Za-z0-9.\-]+(:\d{1,5})?$/', $host)) {
+        $host = 'localhost';
+    }
+    return (is_https() ? 'https://' : 'http://') . $host . BASE_URL;
+}
+
+/** Normalise an admin-entered base URL; null when it is not a plain http(s) address. */
+function normalize_base_url(string $u): ?string
+{
+    $u = trim($u);
+    if ($u === '') {
+        return '';
+    }
+    $p = parse_url($u);
+    if (!$p || !in_array(strtolower($p['scheme'] ?? ''), ['http', 'https'], true) || empty($p['host'])
+        || isset($p['query']) || isset($p['fragment']) || isset($p['user']) || isset($p['pass'])
+        || !preg_match('/^[A-Za-z0-9.\-]+$/', $p['host'])) {
+        return null;
+    }
+    $path = preg_replace('~/index\.php$~', '/', (string)($p['path'] ?? '/'));
+    $path = '/' . trim((string)$path, '/');
+    return strtolower($p['scheme']) . '://' . strtolower($p['host']) . (isset($p['port']) ? ':' . (int)$p['port'] : '') . rtrim($path, '/') . '/';
+}
+
+function public_base_url(): string
+{
+    $set = (string)setting('public_base_url', '');
+    return $set !== '' ? $set : detected_base_url();
+}
+
+/** Absolute URL for links that leave the browser session (SMS, QR, gateway callback). */
+function public_url(string $route, array $params = []): string
+{
+    $q = array_merge(['r' => $route], $params);
+    return public_base_url() . 'index.php?' . str_replace('%2F', '/', http_build_query($q));
+}
+
+/** JSON response (no-store) and stop. */
+function json_out(array $data, int $code = 200): void
+{
+    http_response_code($code);
+    header('Content-Type: application/json; charset=UTF-8');
+    header('Cache-Control: private, no-store');
+    echo json_encode($data, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
+    exit;
+}
+
+/** Was the request sent by our fetch() helpers (expects JSON)? */
+function wants_json(): bool
+{
+    return stripos((string)($_SERVER['HTTP_ACCEPT'] ?? ''), 'application/json') !== false;
+}

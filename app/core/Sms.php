@@ -20,7 +20,7 @@ interface SmsDriver
     public function send(string $mobile, string $text): array;
 }
 
-/** Minimal HTTP client over cURL; the transport can be replaced in tests. */
+/** SMS HTTP calls go through the shared client (core/Http.php); the transport can be replaced in tests. */
 final class SmsHttp
 {
     /** @var null|Closure(string,string,array,string):array{0:int,1:string} */
@@ -32,29 +32,7 @@ final class SmsHttp
         if (self::$transport !== null) {
             return (self::$transport)('POST', $url, $headers, $body);
         }
-        if (!function_exists('curl_init')) {
-            throw new RuntimeException('افزونه cURL روی هاست فعال نیست.');
-        }
-        $ch = curl_init($url);
-        curl_setopt_array($ch, [
-            CURLOPT_POST => true,
-            CURLOPT_POSTFIELDS => $body,
-            CURLOPT_HTTPHEADER => $headers,
-            CURLOPT_RETURNTRANSFER => true,
-            CURLOPT_CONNECTTIMEOUT => 4,
-            CURLOPT_TIMEOUT => $timeout,
-            CURLOPT_SSL_VERIFYPEER => true,
-            CURLOPT_FOLLOWLOCATION => false,
-            CURLOPT_PROTOCOLS => CURLPROTO_HTTPS,
-        ]);
-        $res = curl_exec($ch);
-        $code = (int)curl_getinfo($ch, CURLINFO_HTTP_CODE);
-        $err = curl_error($ch);
-        curl_close($ch);
-        if ($res === false) {
-            throw new RuntimeException('ارتباط با سرویس پیامک برقرار نشد: ' . mb_substr($err, 0, 120));
-        }
-        return [$code, (string)$res];
+        return Http::post($url, $headers, $body, $timeout);
     }
 }
 
@@ -167,8 +145,15 @@ final class Sms
         'enroll' => ['تأیید ثبت‌نام', "{name} عزیز، ثبت‌نام شما در کلاس {class} از تاریخ {date} انجام شد. {club}", '{name} {first_name} {club} {class} {date}'],
         'payment' => ['رسید پرداخت', "{name} عزیز، مبلغ {amount} با رسید شماره {receipt} در تاریخ {date} دریافت شد. مانده: {balance}. {club}", '{name} {first_name} {club} {amount} {receipt} {date} {balance}'],
         'cancel' => ['لغو جلسه کلاس', "{name} عزیز، جلسه کلاس {class} در تاریخ {date} برگزار نمی‌شود. {reason} {club}", '{name} {first_name} {club} {class} {date} {reason}'],
+        'plan' => ['پایان اشتراک', "{name} عزیز، اشتراک «{plan}» شما در {club} تا {date} اعتبار دارد ({left} مانده). برای تمدید با باشگاه هماهنگ کنید.", '{name} {first_name} {club} {plan} {date} {left}'],
         'invite' => ['دعوت به پنل ورزشکار', "{name} عزیز، کد فعال‌سازی پنل ورزشکار {club}: {code} (تا {date} معتبر). ورود: {link}", '{name} {club} {code} {date} {link}'],
     ];
+
+    /** Can a message actually reach a phone (a real provider, not the log driver)? Needed for OTP. */
+    public static function canDeliver(): bool
+    {
+        return self::driverName() !== 'log';
+    }
 
     public static function forcedLog(): bool
     {
@@ -258,7 +243,7 @@ final class Sms
     /**
      * Send (or log) one message. Never throws. Returns the sms_log status: sent | failed | logged.
      */
-    public static function send(?int $athleteId, ?string $mobile, string $kind, string $text): string
+    public static function send(?int $athleteId, ?string $mobile, string $kind, string $text, ?string $logBody = null): string
     {
         $to = self::normalizeMobile($mobile);
         $driverName = self::driverName();
@@ -284,7 +269,7 @@ final class Sms
         try {
             DB::insert('sms_log', [
                 'athlete_id' => $athleteId ?: null, 'mobile' => $to ?? mb_substr((string)$mobile, 0, 15), 'kind' => mb_substr($kind, 0, 20),
-                'body' => $text, 'driver' => $driverName, 'status' => $status, 'provider_ref' => $ref ? mb_substr($ref, 0, 64) : null,
+                'body' => $logBody ?? $text, 'driver' => $driverName, 'status' => $status, 'provider_ref' => $ref ? mb_substr($ref, 0, 64) : null,
                 'error' => $error ? mb_substr($error, 0, 255) : null, 'created_by' => (class_exists('Auth', false) && Auth::id()) ? Auth::id() : null,
                 'created_at' => now_sql(),
             ]);

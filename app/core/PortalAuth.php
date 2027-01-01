@@ -53,7 +53,8 @@ final class PortalAuth
     public static function isLocked(string $login): bool
     {
         $since = date('Y-m-d H:i:s', time() - self::WINDOW_MIN * 60);
-        $byIp = (int)DB::value('SELECT COUNT(*) FROM {login_attempts} WHERE ip = ? AND attempted_at > ?', [client_ip(), $since]);
+        // Password-reset bookkeeping rows (r:/v: keys) have their own limits and never lock sign-in.
+        $byIp = (int)DB::value("SELECT COUNT(*) FROM {login_attempts} WHERE ip = ? AND attempted_at > ? AND username NOT LIKE 'r:%' AND username NOT LIKE 'v:%'", [client_ip(), $since]);
         $byUser = (int)DB::value('SELECT COUNT(*) FROM {login_attempts} WHERE username = ? AND attempted_at > ?', [self::lockKey($login), $since]);
         return $byIp >= self::MAX_FAILS * 2 || $byUser >= self::MAX_FAILS;
     }
@@ -182,5 +183,120 @@ final class PortalAuth
     {
         DB::run('INSERT IGNORE INTO {athlete_accounts} (athlete_id, is_enabled, created_by, created_at) VALUES (?, 1, ?, ?)',
             [$athleteId, Auth::id() ?: null, now_sql()]);
+    }
+
+    // ------------------------------------------------------------------ password reset by SMS OTP (v4)
+
+    public const OTP_TTL_MIN = 10;
+    public const OTP_MAX_TRIES = 5;          // wrong codes per issued code
+    public const OTP_PER_HOUR = 3;           // codes per identifier per hour
+    public const OTP_COOLDOWN_SEC = 60;      // between two requests for the same identifier
+    public const OTP_IP_PER_HOUR = 10;       // reset requests per IP per hour (known or not)
+    public const OTP_VERIFY_IP_PER_HOUR = 20;
+
+    private static function otpHash(int $athleteId, string $code): string
+    {
+        return hash_hmac('sha256', 'otp|' . $athleteId . '|' . $code, Crypto::key());
+    }
+
+    private static function countKey(string $col, string $val, int $seconds): int
+    {
+        $since = date('Y-m-d H:i:s', time() - $seconds);
+        return (int)DB::value("SELECT COUNT(*) FROM {login_attempts} WHERE $col = ? AND attempted_at > ?", [$val, $since]);
+    }
+
+    private static function countIpPrefix(string $prefix, int $seconds): int
+    {
+        return (int)DB::value('SELECT COUNT(*) FROM {login_attempts} WHERE ip = ? AND username LIKE ? AND attempted_at > ?',
+            [client_ip(), $prefix . '%', date('Y-m-d H:i:s', time() - $seconds)]);
+    }
+
+    /**
+     * Step 1: send a one-time code. The answer never says whether an account exists ('sent' for
+     * unknown identifiers too); limits apply equally to known and unknown identifiers.
+     * @return string sent | unavailable | locked | wait
+     */
+    public static function requestReset(string $rawLogin): string
+    {
+        if (!Sms::canDeliver()) {
+            return 'unavailable';
+        }
+        $login = self::normalizeLogin($rawLogin);
+        $key = 'r:' . mb_substr($login !== '' ? $login : mb_strtolower(trim($rawLogin)), 0, 58);
+        if (self::countIpPrefix('r:', 3600) >= self::OTP_IP_PER_HOUR || self::countKey('username', $key, 3600) >= self::OTP_PER_HOUR) {
+            return 'locked';
+        }
+        if (self::countKey('username', $key, self::OTP_COOLDOWN_SEC) > 0) {
+            return 'wait';
+        }
+        DB::run('INSERT INTO {login_attempts} (ip, username, attempted_at) VALUES (?, ?, ?)', [client_ip(), $key, now_sql()]);
+        $eligible = array_values(array_filter(self::candidates($login), static fn($c) => (int)$c['is_enabled'] && (int)$c['is_active']));
+        if (!$eligible) {
+            return 'sent';
+        }
+        if (count($eligible) > 1) {
+            // Siblings sharing a parent's mobile: a code can't say whose password it resets.
+            $a = DB::one('SELECT mobile FROM {athletes} WHERE id = ?', [(int)$eligible[0]['id']]);
+            Sms::send(null, $a['mobile'] ?? null, 'otp', 'برای بازیابی رمز پنل ورزشکار ' . APP_NAME . '، چون این شماره برای چند نفر ثبت شده، با «کد ملی» درخواست بدهید.');
+            return 'sent';
+        }
+        $aid = (int)$eligible[0]['id'];
+        $a = DB::one('SELECT mobile FROM {athletes} WHERE id = ?', [$aid]);
+        if (!Sms::normalizeMobile($a['mobile'] ?? null)) {
+            return 'sent'; // nowhere to send; same answer
+        }
+        $code = str_pad((string)random_int(0, 999999), 6, '0', STR_PAD_LEFT);
+        DB::run('UPDATE {password_resets} SET used_at = ? WHERE athlete_id = ? AND used_at IS NULL', [now_sql(), $aid]);
+        DB::insert('password_resets', ['athlete_id' => $aid, 'code_hash' => self::otpHash($aid, $code),
+            'expires_at' => date('Y-m-d H:i:s', time() + self::OTP_TTL_MIN * 60), 'attempts' => 0, 'ip' => client_ip(), 'created_at' => now_sql()]);
+        $text = 'کد بازیابی رمز پنل ورزشکار ' . APP_NAME . ': ' . $code . "\n" . 'این کد ' . fa((string)self::OTP_TTL_MIN) . ' دقیقه اعتبار دارد. آن را به کسی ندهید.';
+        Sms::send($aid, $a['mobile'], 'otp', $text, str_replace($code, '******', $text));
+        Activity::log('portal.reset_request', 'درخواست بازیابی رمز پنل ورزشکار', 'athletes/show', $aid);
+        return 'sent';
+    }
+
+    /** Step 2: code + new password. @return string ok | invalid | locked | weak */
+    public static function completeReset(string $rawLogin, string $code, string $password): string
+    {
+        $login = self::normalizeLogin($rawLogin);
+        $vkey = 'v:' . mb_substr($login !== '' ? $login : mb_strtolower(trim($rawLogin)), 0, 58);
+        if (self::countIpPrefix('v:', 3600) >= self::OTP_VERIFY_IP_PER_HOUR) {
+            return 'locked';
+        }
+        $code = preg_replace('/\D/', '', to_latin_digits($code));
+        $match = null;
+        foreach (self::candidates($login) as $c) {
+            if (!(int)$c['is_enabled'] || !(int)$c['is_active']) {
+                continue;
+            }
+            $r = DB::one('SELECT * FROM {password_resets} WHERE athlete_id = ? AND used_at IS NULL AND expires_at >= ? ORDER BY id DESC LIMIT 1',
+                [(int)$c['id'], now_sql()]);
+            if ($r) {
+                $match = $r;
+                break;
+            }
+        }
+        if ($match === null || (int)$match['attempts'] >= self::OTP_MAX_TRIES || strlen($code) !== 6
+            || !hash_equals((string)$match['code_hash'], self::otpHash((int)$match['athlete_id'], $code))) {
+            DB::run('INSERT INTO {login_attempts} (ip, username, attempted_at) VALUES (?, ?, ?)', [client_ip(), $vkey, now_sql()]);
+            if ($match !== null) {
+                DB::run('UPDATE {password_resets} SET attempts = attempts + 1, used_at = IF(attempts >= ?, ?, used_at) WHERE id = ?',
+                    [self::OTP_MAX_TRIES, now_sql(), (int)$match['id']]);
+            }
+            return 'invalid';
+        }
+        if (!self::strongEnough($password)) {
+            return 'weak';
+        }
+        $aid = (int)$match['athlete_id'];
+        $claimed = DB::run('UPDATE {password_resets} SET used_at = ? WHERE id = ? AND used_at IS NULL', [now_sql(), (int)$match['id']])->rowCount();
+        if ($claimed !== 1) {
+            return 'invalid';
+        }
+        DB::run('UPDATE {athlete_accounts} SET password_hash = ?, invite_hash = NULL, invite_expires = NULL, updated_at = ? WHERE athlete_id = ?',
+            [password_hash($password, PASSWORD_DEFAULT), now_sql(), $aid]);
+        Activity::log('portal.reset', 'رمز پنل ورزشکار با کد پیامکی بازیابی شد', 'athletes/show', $aid);
+        self::signIn($aid);
+        return 'ok';
     }
 }

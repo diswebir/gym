@@ -71,7 +71,8 @@ final class Auth
     public static function isLocked(string $username): bool
     {
         $since = date('Y-m-d H:i:s', time() - self::WINDOW_MIN * 60);
-        $byIp = (int)DB::value('SELECT COUNT(*) FROM {login_attempts} WHERE ip = ? AND attempted_at > ?', [client_ip(), $since]);
+        // Password-reset bookkeeping rows (r:/v:, v4) have their own limits and never lock sign-in.
+        $byIp = (int)DB::value("SELECT COUNT(*) FROM {login_attempts} WHERE ip = ? AND attempted_at > ? AND username NOT LIKE 'r:%' AND username NOT LIKE 'v:%'", [client_ip(), $since]);
         $byUser = (int)DB::value('SELECT COUNT(*) FROM {login_attempts} WHERE username = ? AND attempted_at > ?', [$username, $since]);
         return $byIp >= self::MAX_FAILS * 2 || $byUser >= self::MAX_FAILS;
     }

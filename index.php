@@ -59,11 +59,27 @@ if (!$schemaPending && Auth::user() && ($_SESSION['_daily_on'] ?? '') !== today_
             error_log('auto debt sms failed: ' . $e->getMessage());
         }
     }
+    // v4: optional "plan about to expire" SMS (admin request, once per membership) and the daily
+    // in-app notification pass (plans, overdue, birthdays) for every staff member.
+    if (Auth::isAdmin() && setting('sms_on_plan_auto', '0') === '1' && setting('sms_plan_auto_on') !== today_sql()) {
+        try {
+            $r = Membership::autoExpirySms();
+            if ($r['sent'] + $r['failed'] > 0) {
+                Activity::log('sms.auto_plan', 'هشدار پایان اشتراک: ' . fa((string)$r['sent']) . ' ارسال، ' . fa((string)$r['failed']) . ' ناموفق', 'sms');
+            }
+        } catch (Throwable $e) {
+            error_log('auto plan sms failed: ' . $e->getMessage());
+        }
+    }
+    if (setting('notify_daily_on') !== today_sql()) {
+        Notify::daily();
+    }
     $_SESSION['_daily_on'] = today_sql();
 }
 
 // route => [controller, method, access]
 // access: guest | any (staff) | admin | pguest (portal sign-in) | athlete (portal, own data only)
+//         public (no session needed: the payment gateway callback, authorised by its own token)
 $routes = [
     'auth/login'        => ['AuthController', 'login', 'guest'],
     'auth/logout'       => ['AuthController', 'logout', 'any'],
@@ -169,6 +185,31 @@ $routes = [
     'portal/photo'      => ['PortalController', 'photo', 'athlete'],
     'portal/password'   => ['PortalController', 'password', 'athlete'],
 
+    // v4: password reset by SMS code, online payment, plans, kiosk, analytics, notifications
+    'portal/forgot'     => ['PortalController', 'forgot', 'pguest'],
+    'portal/pay'        => ['PortalController', 'pay', 'athlete'],
+    'pay/callback'      => ['PayController', 'callback', 'public'],
+    'pwa/manifest'      => ['PwaController', 'manifest', 'public'],
+    'pay/transactions'  => ['PayController', 'transactions', 'admin'],
+    'pay/recheck'       => ['PayController', 'recheck', 'admin'],
+    'settings/payment'  => ['SettingsController', 'payment', 'admin'],
+    'plans'             => ['PlansController', 'index', 'admin'],
+    'plans/form'        => ['PlansController', 'form', 'admin'],
+    'plans/save'        => ['PlansController', 'save', 'admin'],
+    'plans/sell'        => ['PlansController', 'sell', 'admin'],
+    'plans/cancel'      => ['PlansController', 'cancel', 'admin'],
+    'kiosk'             => ['KioskController', 'index', 'any'],
+    'kiosk/lookup'      => ['KioskController', 'lookup', 'any'],
+    'kiosk/checkin'     => ['KioskController', 'checkin', 'any'],
+    'kiosk/today'       => ['KioskController', 'today', 'admin'],
+    'kiosk/void'        => ['KioskController', 'void', 'admin'],
+    'analytics'         => ['AnalyticsController', 'index', 'admin'],
+    'analytics/csv'     => ['AnalyticsController', 'csv', 'admin'],
+    'analytics/statement' => ['AnalyticsController', 'statement', 'admin'],
+    'notifications'     => ['NotificationsController', 'index', 'any'],
+    'notifications/read' => ['NotificationsController', 'read', 'any'],
+    'notifications/count' => ['NotificationsController', 'count', 'any'],
+
     'system/upgrade'    => ['SystemController', 'upgrade', 'admin'],
     'system/migrate'    => ['SystemController', 'migrate', 'admin'],
 ];
@@ -186,9 +227,24 @@ try {
 
     // CSRF: every state-changing request must carry the session token.
     if (is_post() && !csrf_valid()) {
+        if (wants_json()) {
+            json_out(['ok' => false, 'error' => 'نشست منقضی شده است؛ صفحه را دوباره باز کنید.'], 419);
+        }
         http_response_code(419);
         flash('error', t('flash.csrf'));
         redirect(Auth::user() ? 'dashboard' : (strpos($route, 'portal') === 0 ? 'portal/login' : 'auth/login'));
+    }
+
+    if ($access === 'public') {
+        if ($schemaPending) {
+            http_response_code(503);
+            header('Retry-After: 600');
+            view('errors/error', ['code' => 503, 'title' => 'در حال به‌روزرسانی',
+                'message' => 'سامانه در حال به‌روزرسانی است. اگر پرداخت کرده‌اید، کمی بعد همین صفحه را دوباره باز کنید؛ پرداخت شما ثبت می‌شود.'], 'layout/guest');
+            exit;
+        }
+        (new $ctrl())->$method();
+        exit;
     }
 
     if ($access === 'pguest' || $access === 'athlete') {

@@ -1,7 +1,7 @@
 <?php
 declare(strict_types=1);
 
-define('APP_VERSION', '3.0.0');
+define('APP_VERSION', '4.0.0');
 define('ROOT_PATH', dirname(__DIR__));
 define('APP_PATH', __DIR__);
 define('CONFIG_FILE', ROOT_PATH . '/config/config.php');
@@ -32,10 +32,15 @@ require APP_PATH . '/core/Migrator.php';
 require APP_PATH . '/core/Ledger.php';
 require APP_PATH . '/core/Activity.php';
 require APP_PATH . '/core/Crypto.php';
+require APP_PATH . '/core/Http.php';
 require APP_PATH . '/core/Sms.php';
 require APP_PATH . '/core/PortalAuth.php';
 require APP_PATH . '/core/Backup.php';
 require APP_PATH . '/core/Qr.php';
+require APP_PATH . '/core/Payment.php';
+require APP_PATH . '/core/Membership.php';
+require APP_PATH . '/core/Notify.php';
+require APP_PATH . '/core/Analytics.php';
 require APP_PATH . '/views/layout/icons.php';
 
 spl_autoload_register(static function (string $class): void {
@@ -64,13 +69,18 @@ function is_https(): bool
         || (int)($_SERVER['SERVER_PORT'] ?? 0) === 443;
 }
 
-function send_security_headers(): void
+/**
+ * @param string[] $formTargets extra origins a form on this page may submit/redirect to (the payment
+ *                              gateway's StartPay page: browsers apply form-action to redirects too)
+ */
+function send_security_headers(array $formTargets = [], bool $camera = false): void
 {
     header('X-Content-Type-Options: nosniff');
     header('X-Frame-Options: DENY');
     header('Referrer-Policy: same-origin');
-    header('Permissions-Policy: camera=(), microphone=(), geolocation=()');
-    header("Content-Security-Policy: default-src 'self'; img-src 'self' data:; style-src 'self'; script-src 'self'; font-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'self'; object-src 'none'");
+    header('Permissions-Policy: camera=' . ($camera ? '(self)' : '()') . ', microphone=(), geolocation=()');
+    $fa = "'self'" . ($formTargets ? ' ' . implode(' ', array_map(static fn($o) => preg_replace('~[^A-Za-z0-9:/.\-]~', '', $o), $formTargets)) : '');
+    header("Content-Security-Policy: default-src 'self'; img-src 'self' data: blob:; style-src 'self'; script-src 'self'; font-src 'self'; worker-src 'self'; manifest-src 'self'; form-action $fa; frame-ancestors 'none'; base-uri 'self'; object-src 'none'");
     if (is_https()) {
         header('Strict-Transport-Security: max-age=31536000');
     }

@@ -45,6 +45,8 @@ function requirements(): array
         ['افزونه JSON', function_exists('json_encode'), true],
         ['افزونه GD (کوچک‌سازی عکس‌ها؛ اختیاری)', extension_loaded('gd'), false],
         ['افزونه fileinfo (بررسی نوع فایل؛ اختیاری)', extension_loaded('fileinfo'), false],
+        ['افزونه cURL (پیامک و درگاه پرداخت؛ توصیه‌شده)', extension_loaded('curl'), false],
+        ['افزونه sodium یا OpenSSL (رمزنگاری کلیدها)', function_exists('sodium_crypto_secretbox') || function_exists('openssl_encrypt'), true],
     ];
     foreach ($dirs as $label => $path) {
         $checks[] = ['قابل نوشتن بودن پوشه ' . $label, is_dir($path) && is_writable($path), true];
@@ -242,6 +244,8 @@ try {
     $st->execute(['currency', 'toman']);
     $st->execute(['sms_driver', 'log']);
     $st->execute(['sms_debt_interval_days', '7']);
+    $st->execute(['pay_gateway', 'none']);
+    $st->execute(['pay_sandbox', '1']);
 
     $config = [
         'db' => ['host' => $db['host'], 'port' => (int)$db['port'], 'name' => $db['name'], 'user' => $db['user'], 'pass' => $db['pass'], 'prefix' => $db['prefix']],

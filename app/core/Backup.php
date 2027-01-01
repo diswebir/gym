@@ -15,10 +15,11 @@ final class Backup
     public const MAGIC = '-- gym-backup v1';
     /** Parent tables first, so the file also imports cleanly by hand (FK checks are off anyway). */
     public const TABLES = ['settings', 'sports', 'coaches', 'coach_sports', 'users', 'login_attempts', 'classes', 'athletes',
-        'athlete_sports', 'enrollments', 'attendance', 'assessments', 'charges', 'payments', 'payment_allocations',
-        'activity_log', 'athlete_accounts', 'sms_log', 'session_cancellations'];
-    /** Tables whose rows are transient and are not worth restoring. */
-    private const NO_DATA = ['login_attempts'];
+        'athlete_sports', 'enrollments', 'attendance', 'assessments', 'plans', 'memberships', 'charges', 'payments', 'payment_allocations',
+        'activity_log', 'athlete_accounts', 'sms_log', 'session_cancellations',
+        'checkins', 'gateway_transactions', 'password_resets', 'notifications'];
+    /** Tables whose rows are transient (or one-time secrets) and are not worth restoring. */
+    private const NO_DATA = ['login_attempts', 'password_resets'];
     private const BATCH = 200;
 
     /** This install's existing tables, in TABLES order. @return string[] bare names */
