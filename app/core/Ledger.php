@@ -16,6 +16,8 @@ final class Ledger
 {
     public const METHODS = ['cash', 'card', 'transfer', 'other'];
     public const MAX_AMOUNT = 2000000000; // fits signed INT; ~2 billion Toman
+    /** Prefix of void reasons written by the system itself; such cycles may be re-opened automatically. */
+    public const AUTO_VOID = 'خودکار: ';
 
     /** Net amount of a charge row. */
     public static function net(array $c): int
@@ -67,12 +69,20 @@ final class Ledger
                 $st = DB::run(
                     'INSERT INTO {charges} (athlete_id, enrollment_id, class_id, kind, title, period_start, period_end, amount, discount, due_date, status, created_at)
                      VALUES (?, ?, ?, \'tuition\', ?, ?, ?, ?, ?, ?, \'open\', ?)
-                     ON DUPLICATE KEY UPDATE id = id',
+                     ON DUPLICATE KEY UPDATE
+                       amount = IF(status = \'void\' AND void_reason LIKE \'' . self::AUTO_VOID . '%\', VALUES(amount), amount),
+                       discount = IF(status = \'void\' AND void_reason LIKE \'' . self::AUTO_VOID . '%\', VALUES(discount), discount),
+                       period_end = IF(status = \'void\' AND void_reason LIKE \'' . self::AUTO_VOID . '%\', VALUES(period_end), period_end),
+                       voided_by = IF(status = \'void\' AND void_reason LIKE \'' . self::AUTO_VOID . '%\', NULL, voided_by),
+                       voided_at = IF(status = \'void\' AND void_reason LIKE \'' . self::AUTO_VOID . '%\', NULL, voided_at),
+                       void_reason = IF(status = \'void\' AND void_reason LIKE \'' . self::AUTO_VOID . '%\', NULL, void_reason),
+                       status = IF(status = \'void\' AND voided_at IS NULL AND voided_by IS NULL AND void_reason IS NULL, \'open\', status)',
                     [(int)$r['athlete_id'], (int)$r['id'], (int)$r['class_id'], mb_substr($cy['title'], 0, 190),
                      $cy['start'], $cy['end'], $amount, $discount, $cy['start'], now_sql()]
                 );
-                // rowCount is 1 for a real insert, 0 when the cycle already existed.
-                if ($st->rowCount() === 1) {
+                // rowCount: 1 = new cycle, 2 = a cycle the system had voided itself was re-opened
+                // (e.g. enrollment dates changed back), 0 = already billed or voided by a person.
+                if ($st->rowCount() >= 1) {
                     $n++;
                 }
             }
@@ -126,8 +136,10 @@ final class Ledger
             case 'session':
                 $from = max($start, $billingStart);
                 $sessions = DB::all(
-                    "SELECT session_date FROM {attendance} WHERE class_id = ? AND athlete_id = ? AND status IN ('present','late')
-                     AND session_date BETWEEN ? AND ? ORDER BY session_date",
+                    "SELECT t.session_date FROM {attendance} t WHERE t.class_id = ? AND t.athlete_id = ? AND t.status IN ('present','late')
+                     AND t.session_date BETWEEN ? AND ?
+                     AND NOT EXISTS (SELECT 1 FROM {session_cancellations} sc WHERE sc.session_date = t.session_date AND (sc.class_id = t.class_id OR sc.class_id IS NULL))
+                     ORDER BY t.session_date",
                     [(int)$r['class_id'], (int)$r['athlete_id'], $from, $last]
                 );
                 foreach ($sessions as $s) {
@@ -178,6 +190,128 @@ final class Ledger
         } else {
             DB::transaction($run);
         }
+    }
+
+    // ------------------------------------------------------------------ adjustments (v3)
+
+    /**
+     * Open tuition charges of an enrollment (or of every enrollment of a class) that belong to the
+     * current or an upcoming period (period end, or due date, on/after $from) and are not fully paid.
+     * These are the only charges v3 ever rewrites automatically; settled and past charges are history.
+     * @return array<int, array> rows with id, athlete_id, enrollment_id, amount, discount, paid, discount_pct, period_start
+     */
+    public static function adjustable(?int $enrollmentId, ?int $classId = null, ?string $from = null, bool $onlyUnpaid = false): array
+    {
+        $where = "ch.status = 'open' AND ch.kind = 'tuition' AND COALESCE(ch.period_end, ch.due_date) >= :from";
+        $params = ['from' => $from ?? today_sql()];
+        if ($enrollmentId) {
+            $where .= ' AND ch.enrollment_id = :enr';
+            $params['enr'] = $enrollmentId;
+        }
+        if ($classId) {
+            $where .= ' AND ch.class_id = :cls';
+            $params['cls'] = $classId;
+        }
+        $rows = DB::all(
+            "SELECT ch.id, ch.athlete_id, ch.enrollment_id, ch.amount, ch.discount, ch.period_start, ch.period_end, ch.title,
+                    COALESCE(e.discount_pct, 0) AS discount_pct,
+                    COALESCE((SELECT SUM(al.amount) FROM {payment_allocations} al WHERE al.charge_id = ch.id), 0) AS paid
+             FROM {charges} ch LEFT JOIN {enrollments} e ON e.id = ch.enrollment_id
+             WHERE $where ORDER BY ch.due_date, ch.id",
+            $params
+        );
+        return array_values(array_filter($rows, static function ($r) use ($onlyUnpaid) {
+            $paid = (int)$r['paid'];
+            return $onlyUnpaid ? $paid === 0 : $paid < self::net($r);
+        }));
+    }
+
+    /** Re-price adjustable charges: new base amount per cycle (null keeps it) and discount %. Returns count. */
+    public static function reprice(array $charges, ?int $newAmount, ?int $pct = null): int
+    {
+        $n = 0;
+        $touched = [];
+        foreach ($charges as $c) {
+            $amount = $newAmount ?? (int)$c['amount'];
+            $p = $pct ?? (int)$c['discount_pct'];
+            $discount = intdiv($amount * min(100, max(0, $p)) + 50, 100);
+            if ($amount === (int)$c['amount'] && $discount === (int)$c['discount']) {
+                continue;
+            }
+            DB::run("UPDATE {charges} SET amount = ?, discount = ? WHERE id = ? AND status = 'open'", [$amount, $discount, (int)$c['id']]);
+            $touched[(int)$c['athlete_id']] = true;
+            $n++;
+        }
+        foreach (array_keys($touched) as $aid) {
+            self::reallocate($aid);
+        }
+        return $n;
+    }
+
+    /** Void charges (with a reason) and re-flow the athletes' payments. Returns count. */
+    public static function voidCharges(array $ids, string $reason): int
+    {
+        $n = 0;
+        $touched = [];
+        foreach (array_unique(array_map('intval', $ids)) as $id) {
+            $aid = DB::value("SELECT athlete_id FROM {charges} WHERE id = ? AND status = 'open'", [$id]);
+            if ($aid === null) {
+                continue;
+            }
+            DB::run("UPDATE {charges} SET status = 'void', voided_by = ?, voided_at = ?, void_reason = ? WHERE id = ? AND status = 'open'",
+                [Auth::id() ?: null, now_sql(), mb_substr($reason, 0, 255), $id]);
+            $touched[(int)$aid] = true;
+            $n++;
+        }
+        foreach (array_keys($touched) as $aid) {
+            self::reallocate($aid);
+        }
+        return $n;
+    }
+
+    /**
+     * After an enrollment's dates change: void open tuition charges whose cycle no longer exists
+     * under the new dates (money on them re-flows FIFO to the remaining charges), then issue the
+     * cycles that are now due. Per-session charges follow attendance and are only voided when they
+     * fall outside the new date range. @return array{voided:int, created:int}
+     */
+    public static function resyncEnrollment(int $enrollmentId): array
+    {
+        $r = DB::one(
+            'SELECT e.id, e.athlete_id, e.class_id, e.start_date, e.end_date, e.discount_pct, e.status, c.title, c.fee, c.fee_period
+             FROM {enrollments} e JOIN {classes} c ON c.id = e.class_id WHERE e.id = ?',
+            [$enrollmentId]
+        );
+        if (!$r) {
+            return ['voided' => 0, 'created' => 0];
+        }
+        $open = DB::all("SELECT id, period_start FROM {charges} WHERE enrollment_id = ? AND kind = 'tuition' AND status = 'open'", [$enrollmentId]);
+        $void = [];
+        if ($r['fee_period'] === 'session') {
+            foreach ($open as $c) {
+                if ($c['period_start'] < $r['start_date'] || ($r['end_date'] && $c['period_start'] > $r['end_date'])) {
+                    $void[] = (int)$c['id'];
+                }
+            }
+        } else {
+            $valid = [];
+            if ((int)$r['fee'] > 0 && $r['fee_period']) {
+                foreach (self::cycles($r, self::billingStart(), today_sql()) as $cy) {
+                    $valid[$cy['start']] = true;
+                }
+            }
+            foreach ($open as $c) {
+                if (!isset($valid[(string)$c['period_start']])) {
+                    $void[] = (int)$c['id'];
+                }
+            }
+        }
+        $voided = self::voidCharges($void, self::AUTO_VOID . 'تغییر تاریخ ثبت‌نام');
+        $created = in_array($r['status'], ['active', 'ended'], true) ? self::generateDue((int)$r['athlete_id'], $enrollmentId) : 0;
+        if ($voided && !$created) {
+            self::reallocate((int)$r['athlete_id']);
+        }
+        return ['voided' => $voided, 'created' => $created];
     }
 
     // ------------------------------------------------------------------ reading
@@ -261,8 +395,16 @@ final class Ledger
      * Athletes who owe money, biggest overdue first.
      * overdue = unpaid part of charges whose due date has passed.
      */
-    public static function debtors(int $limit = 50): array
+    public static function debtors(int $limit = 50, int $coachId = 0): array
     {
+        // Coach scope (v3): only athletes actively enrolled in one of the coach's classes.
+        $scope = $coachId > 0
+            ? "AND a.id IN (SELECT e.athlete_id FROM {enrollments} e JOIN {classes} cl ON cl.id = e.class_id WHERE e.status = 'active' AND cl.coach_id = :coach)"
+            : '';
+        $params = ['today' => today_sql(), 'lim' => $limit];
+        if ($coachId > 0) {
+            $params['coach'] = $coachId;
+        }
         $rows = DB::all(
             "SELECT a.id, a.first_name, a.last_name, a.mobile, a.photo,
                     COALESCE(ch.net, 0) AS billed, COALESCE(p.paid, 0) AS paid,
@@ -277,10 +419,10 @@ final class Ledger
                 WHERE c.status = 'open' AND c.due_date < :today AND c.amount - c.discount > COALESCE(al.s, 0)
                 GROUP BY c.athlete_id
              ) od ON od.athlete_id = a.id
-             WHERE COALESCE(ch.net, 0) - COALESCE(p.paid, 0) > 0
+             WHERE COALESCE(ch.net, 0) - COALESCE(p.paid, 0) > 0 $scope
              ORDER BY overdue DESC, balance DESC
              LIMIT :lim",
-            ['today' => today_sql(), 'lim' => $limit]
+            $params
         );
         foreach ($rows as &$r) {
             foreach (['billed', 'paid', 'balance', 'overdue'] as $k) {

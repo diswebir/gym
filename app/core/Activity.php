@@ -16,6 +16,7 @@ final class Activity
                 'summary' => mb_substr($summary, 0, 255),
                 'route' => $route,
                 'ref_id' => $refId,
+                'ip' => client_ip(),
                 'created_at' => now_sql(),
             ]);
         } catch (Throwable $e) {

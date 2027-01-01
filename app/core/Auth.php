@@ -97,6 +97,7 @@ final class Auth
         DB::run('DELETE FROM {login_attempts} WHERE username = ?', [$username]);
         DB::run('UPDATE {users} SET last_login_at = ? WHERE id = ?', [now_sql(), (int)$u['id']]);
         session_regenerate_id(true);
+        unset($_SESSION['pid']); // never both a staff and an athlete session (see PortalAuth)
         $_SESSION['uid'] = (int)$u['id'];
         $_SESSION['_csrf'] = bin2hex(random_bytes(32));
         self::$user = null;
@@ -120,6 +121,16 @@ final class Auth
     }
 
     // ---- Object-level authorization for coaches ----
+
+    /**
+     * May the current user SEE this athlete's balance / unpaid charges? (v3, ADR-008 amended)
+     * Admin: everyone. Coach: read-only, only athletes actively enrolled in one of their classes.
+     * Writing money (payments, charges, voids), receipts, reports and club totals stay admin-only.
+     */
+    public static function canSeeAthleteFinance(int $athleteId): bool
+    {
+        return self::isAdmin() || self::canAccessAthlete($athleteId);
+    }
 
     /** Can the current user act on this class (view roster, take attendance)? */
     public static function canAccessClass(int $classId): bool

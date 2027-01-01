@@ -240,6 +240,8 @@ try {
     $st->execute(['installed_at', $now]);
     $st->execute(['billing_start', date('Y-m-d')]);
     $st->execute(['currency', 'toman']);
+    $st->execute(['sms_driver', 'log']);
+    $st->execute(['sms_debt_interval_days', '7']);
 
     $config = [
         'db' => ['host' => $db['host'], 'port' => (int)$db['port'], 'name' => $db['name'], 'user' => $db['user'], 'pass' => $db['pass'], 'prefix' => $db['prefix']],

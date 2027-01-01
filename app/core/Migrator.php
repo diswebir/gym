@@ -13,7 +13,7 @@ declare(strict_types=1);
  */
 final class Migrator
 {
-    public const LATEST = 2;
+    public const LATEST = 3;
 
     private static ?int $current = null;
 
@@ -112,6 +112,14 @@ final class Migrator
             [DB::prefix() . $table, $column]
         );
         return $t === null ? null : (string)$t;
+    }
+
+    public function hasIndex(string $table, string $index): bool
+    {
+        return (int)DB::value(
+            'SELECT COUNT(*) FROM information_schema.statistics WHERE table_schema = DATABASE() AND table_name = ? AND index_name = ?',
+            [DB::prefix() . $table, $index]
+        ) > 0;
     }
 
     public function setting(string $k, string $v, bool $overwrite = false): void

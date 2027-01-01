@@ -502,3 +502,24 @@ function num_to_words_fa(int $n): string
     }
     return implode(' و ', array_reverse($out));
 }
+
+/**
+ * A link that opens a form in the shared modal (`#form-dialog`) from a <template>, and falls back
+ * to a full-page form at $href without JavaScript. $tpl is the template id on the page;
+ * $action the POST URL the cloned form is pointed at.
+ */
+function dialog_link(string $label, string $href, string $tpl, string $action, string $title, string $text = '', string $class = 'btn btn-sm btn-ghost', string $aria = ''): string
+{
+    return '<a class="' . e($class) . '" href="' . e($href) . '" data-dialog="' . e($tpl) . '" data-action="' . e($action) . '"'
+        . ' data-title="' . e($title) . '"' . ($text !== '' ? ' data-text="' . e($text) . '"' : '')
+        . ($aria !== '' ? ' aria-label="' . e($aria) . '"' : '') . '>' . $label . '</a>';
+}
+
+/** Render a partial view to a string. */
+function partial(string $name, array $data = []): string
+{
+    extract($data, EXTR_SKIP);
+    ob_start();
+    require APP_PATH . '/views/partials/' . $name . '.php';
+    return (string)ob_get_clean();
+}

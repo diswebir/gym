@@ -1,4 +1,4 @@
--- Gym / sports club management - schema v2 (full current schema for NEW installs).
+-- Gym / sports club management - schema v3 (full current schema for NEW installs).
 -- Existing installs are upgraded by database/migrations/*.php (see app/core/Migrator.php);
 -- both paths must produce the same tables, and tests/install_test.sh compares them.
 -- {p} is replaced by the table prefix chosen in the installer (default: gym_).
@@ -131,8 +131,10 @@ CREATE TABLE IF NOT EXISTS `{p}enrollments` (
   `end_date` DATE NULL,
   `status` ENUM('active','ended','cancelled') NOT NULL DEFAULT 'active',
   `discount_pct` TINYINT UNSIGNED NOT NULL DEFAULT 0 COMMENT 'tuition discount 0-100',
+  `renewed_from` INT UNSIGNED NULL,
   `created_by` INT UNSIGNED NULL,
   `created_at` DATETIME NOT NULL,
+  `updated_at` DATETIME NULL,
   PRIMARY KEY (`id`),
   KEY `ix_enr_class` (`class_id`, `status`),
   KEY `ix_enr_athlete` (`athlete_id`, `status`),
@@ -195,6 +197,7 @@ CREATE TABLE IF NOT EXISTS `{p}charges` (
   `created_at` DATETIME NOT NULL,
   `voided_by` INT UNSIGNED NULL,
   `voided_at` DATETIME NULL,
+  `void_reason` VARCHAR(255) NULL,
   PRIMARY KEY (`id`),
   UNIQUE KEY `uq_charge_cycle` (`enrollment_id`, `period_start`),
   KEY `ix_ch_athlete` (`athlete_id`, `status`, `due_date`),
@@ -242,7 +245,58 @@ CREATE TABLE IF NOT EXISTS `{p}activity_log` (
   `summary` VARCHAR(255) NOT NULL,
   `route` VARCHAR(60) NULL,
   `ref_id` INT UNSIGNED NULL,
+  `ip` VARCHAR(45) NULL,
   `created_at` DATETIME NOT NULL,
   PRIMARY KEY (`id`),
-  KEY `ix_act_created` (`created_at`)
+  KEY `ix_act_created` (`created_at`),
+  KEY `ix_act_user` (`user_id`, `created_at`),
+  KEY `ix_act_action` (`action`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- ---------- v3: athlete portal, SMS, schedule exceptions ----------
+
+CREATE TABLE IF NOT EXISTS `{p}athlete_accounts` (
+  `athlete_id` INT UNSIGNED NOT NULL,
+  `password_hash` VARCHAR(255) NULL,
+  `invite_hash` CHAR(64) NULL COMMENT 'sha256 of the one-time invite code',
+  `invite_expires` DATETIME NULL,
+  `is_enabled` TINYINT(1) NOT NULL DEFAULT 1,
+  `last_login_at` DATETIME NULL,
+  `created_by` INT UNSIGNED NULL,
+  `created_at` DATETIME NOT NULL,
+  `updated_at` DATETIME NULL,
+  PRIMARY KEY (`athlete_id`),
+  CONSTRAINT `{p}fk_acc_athlete` FOREIGN KEY (`athlete_id`) REFERENCES `{p}athletes` (`id`) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS `{p}sms_log` (
+  `id` INT UNSIGNED NOT NULL AUTO_INCREMENT,
+  `athlete_id` INT UNSIGNED NULL,
+  `mobile` VARCHAR(15) NOT NULL,
+  `kind` VARCHAR(20) NOT NULL COMMENT 'debt | enroll | payment | cancel | invite | test',
+  `body` TEXT NOT NULL,
+  `driver` VARCHAR(20) NOT NULL,
+  `status` ENUM('sent','failed','logged') NOT NULL,
+  `provider_ref` VARCHAR(64) NULL,
+  `error` VARCHAR(255) NULL,
+  `created_by` INT UNSIGNED NULL,
+  `created_at` DATETIME NOT NULL,
+  PRIMARY KEY (`id`),
+  KEY `ix_sms_athlete` (`athlete_id`, `kind`, `created_at`),
+  KEY `ix_sms_created` (`created_at`),
+  CONSTRAINT `{p}fk_sms_athlete` FOREIGN KEY (`athlete_id`) REFERENCES `{p}athletes` (`id`) ON DELETE SET NULL
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS `{p}session_cancellations` (
+  `id` INT UNSIGNED NOT NULL AUTO_INCREMENT,
+  `class_id` INT UNSIGNED NULL COMMENT 'NULL = club-wide holiday',
+  `session_date` DATE NOT NULL,
+  `reason` VARCHAR(190) NOT NULL,
+  `notified` SMALLINT UNSIGNED NOT NULL DEFAULT 0,
+  `created_by` INT UNSIGNED NULL,
+  `created_at` DATETIME NOT NULL,
+  PRIMARY KEY (`id`),
+  UNIQUE KEY `uq_cancel` (`class_id`, `session_date`),
+  KEY `ix_cancel_date` (`session_date`),
+  CONSTRAINT `{p}fk_cancel_class` FOREIGN KEY (`class_id`) REFERENCES `{p}classes` (`id`) ON DELETE CASCADE
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;

@@ -9,3 +9,6 @@
 /storage/sessions/
 /dist/
 .DS_Store
+/storage/backups/
+/storage/tmp/
+/storage/app.key

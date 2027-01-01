@@ -10,7 +10,13 @@ final class DB
     private static ?PDO $pdo = null;
     private static string $prefix = '';
 
-    public static function connect(array $cfg): PDO
+    private static array $cfg = [];
+
+    /**
+     * @param bool $multi false = reject multiple statements per call (used by the backup restore,
+     *                    so one line of an uploaded file can never smuggle a second statement)
+     */
+    public static function connect(array $cfg, bool $multi = true): PDO
     {
         $dsn = sprintf(
             'mysql:host=%s;port=%d;dbname=%s;charset=utf8mb4',
@@ -23,7 +29,7 @@ final class DB
             PDO::ATTR_DEFAULT_FETCH_MODE => PDO::FETCH_ASSOC,
             PDO::ATTR_EMULATE_PREPARES => false,
             PDO::ATTR_STRINGIFY_FETCHES => false,
-        ]);
+        ] + ($multi ? [] : [PDO::MYSQL_ATTR_MULTI_STATEMENTS => false]));
         $pdo->exec("SET NAMES utf8mb4 COLLATE utf8mb4_unicode_ci");
         $pdo->exec("SET time_zone = '" . date('P') . "'");
         return $pdo;
@@ -32,7 +38,14 @@ final class DB
     public static function init(array $cfg): void
     {
         self::$prefix = (string)($cfg['prefix'] ?? '');
+        self::$cfg = $cfg;
         self::$pdo = self::connect($cfg);
+    }
+
+    /** A second connection that executes exactly one statement per call. */
+    public static function singleStatementConnection(): PDO
+    {
+        return self::connect(self::$cfg, false);
     }
 
     public static function prefix(): string
