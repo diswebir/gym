@@ -35,28 +35,47 @@ $bal = $finance['balance'] ?? 0;
   </div>
   <div class="profile-actions">
     <?php if ($admin): ?>
-    <a class="btn" href="<?= e(url('athletes/form', ['id' => $a['id']])) ?>"><?= icon('edit') ?><span>ویرایش</span></a>
-    <a class="btn" href="<?= e(url('enrollments', ['athlete' => $a['id']])) ?>"><?= icon('enrollments') ?><span>ثبت‌نام کلاس</span></a>
-    <?php endif; ?>
-    <a class="btn" href="<?= e(url('athletes/card', ['id' => $a['id']])) ?>"><?= icon('card') ?><span>کارت ورزشکار</span></a>
-    <?php if ($admin): ?>
     <a class="btn btn-primary" href="<?= e(url('athletes/show', ['id' => $a['id'], 'tab' => 'finance'])) ?>#pay"><?= icon('wallet') ?><span>ثبت پرداخت</span></a>
     <?php else: ?>
     <a class="btn btn-primary" href="#progress-form"><?= icon('chart') ?><span>ثبت ارزیابی</span></a>
     <?php endif; ?>
+    <details class="menu" data-menu>
+      <summary class="btn" aria-haspopup="true"><?= icon('more') ?><span>عملیات</span></summary>
+      <ul class="menu-list">
+        <?php if ($admin): ?>
+        <li><a href="<?= e(url('athletes/form', ['id' => $a['id']])) ?>"><?= icon('edit') ?><span>ویرایش مشخصات</span></a></li>
+        <li><a href="<?= e(url('enrollments', ['athlete' => $a['id']])) ?>"><?= icon('enrollments') ?><span>ثبت‌نام در کلاس</span></a></li>
+        <li><a href="<?= e(url('athletes/show', ['id' => $a['id'], 'tab' => 'plans'])) ?>#sell"><?= icon('ticket') ?><span>فروش اشتراک / بسته</span></a></li>
+        <li><a href="<?= e(url('athletes/show', ['id' => $a['id']])) ?>#progress-form"><?= icon('chart') ?><span>ثبت ارزیابی</span></a></li>
+        <?php endif; ?>
+        <li><a href="<?= e(url('athletes/card', ['id' => $a['id']])) ?>"><?= icon('card') ?><span>کارت ورزشکار (QR)</span></a></li>
+        <li><a href="<?= e(url('kiosk', ['q' => $a['national_code'] ?: $a['mobile'] ?: ''])) ?>"><?= icon('scan') ?><span>ثبت ورود در کیوسک</span></a></li>
+        <?php if ($admin): ?>
+        <li><a href="<?= e(url('athletes/show', ['id' => $a['id']])) ?>#portal"><?= icon('key') ?><span>پنل ورزشکار</span></a></li>
+        <?php endif; ?>
+      </ul>
+    </details>
   </div>
 </section>
 <?php if ($a['notes']): ?><p class="note-box"><strong>یادداشت:</strong> <?= nl2br(e($a['notes'])) ?></p><?php endif; ?>
 
-<?php if ($canFinance): ?>
+<?php $curPlans = array_values(array_filter($memberships, static fn($m) => in_array($m['state'], ['active', 'upcoming'], true))); ?>
+<?php if ($canFinance || $admin): ?>
 <nav class="tabs" aria-label="بخش‌های پرونده">
   <a class="tab" href="<?= e(url('athletes/show', ['id' => $a['id']])) ?>"<?= $tab === 'overview' ? ' aria-current="page"' : '' ?>><?= icon('athletes') ?>نمای کلی</a>
+  <?php if ($canFinance): ?>
   <a class="tab" href="<?= e(url('athletes/show', ['id' => $a['id'], 'tab' => 'finance'])) ?>"<?= $tab === 'finance' ? ' aria-current="page"' : '' ?>><?= icon('wallet') ?>مالی<?php if ($finance['overdue'] > 0): ?><span class="badge badge-overdue">معوق</span><?php endif; ?></a>
+  <?php endif; ?>
+  <?php if ($admin): ?>
+  <a class="tab" href="<?= e(url('athletes/show', ['id' => $a['id'], 'tab' => 'plans'])) ?>"<?= $tab === 'plans' ? ' aria-current="page"' : '' ?>><?= icon('ticket') ?>اشتراک‌ها<?php if ($curPlans): ?><span class="badge badge-active num"><?= efa(count($curPlans)) ?></span><?php endif; ?></a>
+  <?php endif; ?>
 </nav>
 <?php endif; ?>
 
 <?php if ($tab === 'finance'): ?>
 <?php require __DIR__ . ($admin ? '/finance.php' : '/finance_readonly.php'); ?>
+<?php elseif ($tab === 'plans'): ?>
+<?php require __DIR__ . '/plans.php'; ?>
 <?php else: ?>
 <section class="stat-grid stat-grid-compact" aria-label="خلاصه">
   <div class="stat"><span class="stat-num"><?= $attPct === null ? '—' : efa($attPct) . '٪' ?></span><span class="stat-label">نرخ حضور (<?= efa($attPresent) ?> از <?= efa($attTotal) ?> جلسه)</span></div>
@@ -64,6 +83,27 @@ $bal = $finance['balance'] ?? 0;
   <div class="stat"><span class="stat-num"><?= efa(count($assessments)) ?></span><span class="stat-label">ارزیابی ثبت‌شده</span></div>
   <div class="stat"><span class="stat-num"><?= efa(count($sports)) ?></span><span class="stat-label">رشته</span></div>
 </section>
+
+<?php if ($curPlans || $checkins): ?>
+<div class="grid-2">
+  <section class="panel" aria-labelledby="mp-h">
+    <header class="panel-head"><h2 id="mp-h">اشتراک‌های جاری</h2><?php if ($admin): ?><a class="link" href="<?= e(url('athletes/show', ['id' => $a['id'], 'tab' => 'plans'])) ?>">همه اشتراک‌ها</a><?php endif; ?></header>
+    <?php if (!$curPlans): ?><div class="empty-inline"><?= icon('ticket') ?><span>اشتراک فعالی ندارد.</span></div><?php else: ?>
+    <ul class="list"><?php foreach ($curPlans as $m): ?><li class="list-row"><?= partial('membership_line', ['m' => $m]) ?></li><?php endforeach; ?></ul>
+    <?php endif; ?>
+  </section>
+  <section class="panel" aria-labelledby="ck-h">
+    <header class="panel-head"><h2 id="ck-h">ورودهای اخیر (کیوسک)</h2></header>
+    <?php if (!$checkins): ?><div class="empty-inline"><?= icon('scan') ?><span>هنوز ورودی ثبت نشده است.</span></div><?php else: ?>
+    <ul class="list"><?php foreach ($checkins as $k): ?>
+      <li class="list-row<?= $k['status'] === 'void' ? ' is-muted' : '' ?>"><span class="grow"><strong class="num"><?= e(jdate_fa(substr($k['checked_at'], 0, 10))) ?> · <?= e(time_fa(substr($k['checked_at'], 11, 8))) ?></strong>
+        <small class="muted block"><?= e($k['plan_title'] ?: ($k['class_title'] ?: 'بدون اشتراک')) ?><?= (int)$k['deducted'] ? ' · یک جلسه کسر شد' : '' ?> · <?= $k['method'] === 'qr' ? 'QR' : 'دستی' ?></small></span>
+        <?php if ($k['status'] === 'void'): ?><span class="badge badge-void">باطل</span><?php endif; ?></li>
+    <?php endforeach; ?></ul>
+    <?php endif; ?>
+  </section>
+</div>
+<?php endif; ?>
 
 <div class="grid-2">
   <section class="panel" aria-labelledby="sports-h">

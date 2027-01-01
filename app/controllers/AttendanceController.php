@@ -61,7 +61,7 @@ final class AttendanceController
                 }
             });
             if ($class['fee_period'] === 'session' && (int)$class['fee'] > 0) {
-                $this->syncSessionCharges($classId, $date, $sent, $allowed);
+                self::syncSessionCharges($classId, $date, $sent, $allowed);
             }
             flash('success', 'حضور و غیاب ' . fa($n) . ' نفر ثبت شد.');
             redirect('attendance', ['class' => $classId, 'date' => Jdate::fromSql($date)]);
@@ -135,7 +135,7 @@ final class AttendanceController
                 [$classId, $aid, $today, $st, Auth::id(), now_sql()]
             );
             if ($row['fee_period'] === 'session' && (int)$row['fee'] > 0) {
-                $this->syncSessionCharges($classId, $today, [$aid => $st], [$aid]);
+                self::syncSessionCharges($classId, $today, [$aid => $st], [$aid]);
             }
             flash('success', $a['first_name'] . ' ' . $a['last_name'] . ': ' . t('att.' . $st) . ' در «' . $row['title'] . '» ثبت شد.');
             redirect('checkin', ['a' => $aid, 'k' => $tag]);
@@ -148,7 +148,7 @@ final class AttendanceController
      * charge, absent/excused voids it. Runs with system authority: a coach taking attendance
      * never sees or edits money, the ledger just stays consistent.
      */
-    private function syncSessionCharges(int $classId, string $date, array $sent, array $allowed): void
+    public static function syncSessionCharges(int $classId, string $date, array $sent, array $allowed): void
     {
         foreach ($allowed as $aid) {
             $st = $sent[$aid] ?? '';

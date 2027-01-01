@@ -124,7 +124,9 @@ final class AthletesController
         // v3 (ADR-008 amended): coaches see a READ-ONLY summary for their own athletes
         // (canAccessAthlete above already proved the athlete is in one of their classes).
         $canFinance = Auth::canSeeAthleteFinance($id);
-        $tab = ($canFinance && get_str('tab', 10) === 'finance') ? 'finance' : 'overview';
+        $want = get_str('tab', 10);
+        $tab = ($canFinance && $want === 'finance') ? 'finance' : (($admin && $want === 'plans') ? 'plans' : 'overview');
+        $memberships = Membership::forAthlete($id);
         $finance = null;
         if ($canFinance) {
             $finance = Ledger::statement($id);
@@ -155,8 +157,14 @@ final class AthletesController
             'allSports' => DB::all('SELECT id, name FROM {sports} WHERE is_active = 1 ORDER BY name'),
             'metricNames' => $metricNames, 'errors' => $_SESSION['_progress_errors'] ?? [],
             'old' => $_SESSION['_progress_old'] ?? [],
+            'memberships' => $memberships,
+            'plans' => $admin ? DB::all('SELECT * FROM {plans} WHERE is_active = 1 ORDER BY title') : [],
+            'planErrors' => $_SESSION['_plan_errors'] ?? [],
+            'checkins' => DB::all("SELECT k.checked_at, k.method, k.deducted, k.status, m.title AS plan_title, c.title AS class_title
+                FROM {checkins} k LEFT JOIN {memberships} m ON m.id = k.membership_id LEFT JOIN {classes} c ON c.id = k.class_id
+                WHERE k.athlete_id = ? ORDER BY k.id DESC LIMIT 10", [$id]),
         ]);
-        unset($_SESSION['_progress_errors'], $_SESSION['_progress_old'], $_SESSION['_portal_invite']);
+        unset($_SESSION['_progress_errors'], $_SESSION['_progress_old'], $_SESSION['_portal_invite'], $_SESSION['_plan_errors']);
         if ($tab === 'finance') {
             unset($_SESSION['_fin_errors'], $_SESSION['_fin_old']);
         }
@@ -347,7 +355,7 @@ final class AthletesController
                 $inv = PortalAuth::newInvite($id);
                 if ($do === 'invite_sms') {
                     $st = Sms::toAthlete($id, 'invite', ['code' => $inv['code'], 'date' => Jdate::fromSql($inv['expires']),
-                        'link' => (is_https() ? 'https://' : 'http://') . ($_SERVER['HTTP_HOST'] ?? '') . url('portal/activate')]);
+                        'link' => public_url('portal/activate')]);
                     flash($st === 'failed' ? 'error' : 'success', $st === 'failed' ? 'ارسال پیامک ناموفق بود؛ کد را دستی به ورزشکار بدهید.' : 'کد فعال‌سازی با پیامک ارسال شد.');
                 } else {
                     flash('success', 'کد فعال‌سازی ساخته شد.');
@@ -394,7 +402,7 @@ final class AthletesController
              JOIN {sports} s ON s.id = c.sport_id WHERE e.athlete_id = ? AND e.status = 'active' ORDER BY c.start_time",
             [$id]
         );
-        $link = (is_https() ? 'https://' : 'http://') . ($_SERVER['HTTP_HOST'] ?? 'localhost') . url('checkin', ['a' => $id, 'k' => Crypto::tag('checkin|' . $id)]);
+        $link = public_url('checkin', ['a' => $id, 'k' => Crypto::tag('checkin|' . $id)]);
         view('athletes/card', ['title' => 'کارت ' . $a['first_name'] . ' ' . $a['last_name'], 'a' => $a, 'classes' => $classes,
             'qr' => Qr::svg($link, 'کد QR حضور سریع ' . $a['first_name'] . ' ' . $a['last_name']), 'link' => $link], 'layout/print');
     }
