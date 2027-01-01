@@ -1,4 +1,4 @@
-# Architecture notes (v3)
+# Architecture notes (v4)
 
 ## Context
 A single neighbourhood club, one admin (owner) and a handful of coaches. Must run on
@@ -167,6 +167,97 @@ log screen over `activity_log` (now with IP), Jalali birthdays on the dashboard,
 QR code (bundled MIT generator, inline SVG) whose link carries an HMAC tag and opens an attendance
 quick-check that still requires a staff session and the coach's class scope.
 
+## ADR-012 amendment (v4): athlete password reset by SMS one-time code
+**Decision:** `portal/forgot` sends a 6-digit code (CSPRNG, leading zeros kept) to the mobile on file,
+only when a real SMS driver is configured (`Sms::canDeliver()`; with the log driver the page tells the
+athlete to contact the club). Stored as `HMAC-SHA256(install key, "otp|athlete_id|code")` in
+`password_resets`, valid 10 minutes, burnt after 5 wrong tries, a new code invalidates the previous
+one, the winning code is claimed with a conditional UPDATE (single use). Limits: 3 codes per
+identifier per hour, 60 s cooldown, 10 requests and 20 verifications per IP per hour, counted in
+`login_attempts` for known and unknown identifiers alike, and the response is the same whether or
+not an account exists (no enumeration). Siblings sharing one mobile get an SMS asking them to use
+their national code instead of a code (a code could not say whose password it resets). The SMS log
+stores the text with the code masked. A successful reset clears any pending invite and signs in.
+Pure checks (`otpCode`, `otpNormalize`, `otpMatches`) are unit-tested; the flow is covered end to end
+in `tests/install_test.sh` against the fake Kavenegar.
+
+## ADR-015: Online payments through Iranian gateways, reconciled by callback + re-check (v4)
+**Context:** ZarinPal and Zibal have no server-to-server webhooks; the athlete's browser returns to
+our callback URL, and may never return. Money must never be recorded twice or for the wrong amount.
+**Decision:** `PaymentGateway` interface with two drivers (`ZarinpalGateway` REST v4,
+`ZibalGateway`), HTTPS to hard-coded hosts through `Http` (cURL, streams fallback; TLS verified, no
+redirects). Flow: the portal posts a *selection* (whole balance or charge ids), never an amount ->
+`Payment::quote()` recomputes from the ledger; picking a later charge includes every earlier open one
+because allocation is FIFO (ADR-008), capped by the balance so credit is respected -> a
+`gateway_transactions` row (random 128-bit token, status `new`) -> gateway request in Rial (Toman × 10)
+with callback `public_url('pay/callback', {t: id, k: token})` -> `pending` + redirect to StartPay.
+Callback: token must match (`hash_equals`), the returned authority must equal the stored one, then the
+row is *claimed* (`pending -> verifying` in one conditional UPDATE) so concurrent callbacks cannot both
+verify; verify is sent with **our** stored amount, and Zibal's reported amount is compared too. On
+success, one DB transaction locks the row (`FOR UPDATE`), inserts the payment (`method = online`,
+reference = gateway ref), links it (`payment_id` UNIQUE) and reallocates FIFO. Replays find the row
+`paid` and only show the result. Network failure during verify puts the row back to `pending`.
+Admin "re-check" on `pay/transactions` verifies again from `pending/verifying/failed/cancelled`;
+ZarinPal 101 / Zibal 201 ("already verified") count as success, which is how an abandoned tab gets
+recorded. Limits: minimum 1,000 Toman, ledger maximum, 10 new transactions per athlete per hour.
+The merchant id is encrypted at rest (ADR-011 key) and never rendered. The pay page's CSP adds only
+the chosen gateway origin to `form-action` (browsers apply it to the redirect chain). The callback
+is public (the portal session may have expired on the bank page) but reveals nothing without the token.
+**Testing:** unit tests drive both drivers through a fake transport (request shape, code parsing,
+sandbox hosts, malformed replies); `tests/fixtures/fake_gateway.php` plays ZarinPal/Zibal/Kavenegar
+for `install_test.sh` and `e2e.py` via `GYM_HTTP_FAKE_BASE` (env only, localhost only).
+**Consequences / gaps:** the Zibal endpoints and result codes were written from public docs and
+memory and are exercised only against the fake server; no automatic periodic reconciliation (no cron)
+- stale `pending` rows older than 30 minutes are highlighted for a manual re-check; refunds are manual.
+
+## ADR-016: Membership plans, session packs and the check-in kiosk (v4)
+**Decision:** `plans` are products (time-based or N sessions within D days). Selling one creates a
+`memberships` row that snapshots title, kind, dates, sessions and price (later plan edits don't change
+sold memberships) and one ledger charge of kind `plan` due on the start date, so plan revenue uses
+the same FIFO ledger, receipts and reports as tuition. Membership state is derived (active, upcoming,
+expired, used_up, cancelled; "expiring" = ≤ 7 days or ≤ 2 sessions). Cancelling requires a reason and
+can void the unpaid plan charge. A session is deducted with one conditional UPDATE
+(`sessions_used < sessions_total AND start <= today <= end`), so two kiosks can't spend the last session
+twice and the count never goes below zero; voiding a check-in gives the session back.
+The kiosk (`kiosk`) is a staff-signed-in page (any role) in its own full-screen layout: identify by the
+v3 HMAC-tagged card QR (camera via `BarcodeDetector`, else bundled jsQR loaded on demand; or a photo
+of the QR) or by national code / mobile on an on-screen keypad; siblings sharing a mobile get a
+chooser. The card shows photo, usable memberships, today's classes (cancelled sessions disabled), and
+warnings (debt, expiring plan, already checked in today). A check-in records a `checkins` row
+(method qr/typed), deducts a session if a pack is chosen and marks today's attendance present (which
+also drives per-session tuition). A second check-in on the same day needs an explicit "again".
+Coaches reach only their own athletes (ADR-003) and see the debt warning only per ADR-008 amendment.
+`Permissions-Policy: camera=(self)` only on the kiosk page; `camera=()` everywhere else. The page works
+without JavaScript (server-rendered card, plain forms). The header clock uses the club timezone.
+
+## ADR-017: Reports, analytics and coach payroll as read-only aggregates (v4)
+**Decision:** no new fact tables. `Analytics` runs aggregate queries per Jalali month over attendance,
+enrollments, payments/allocations and memberships: attendance by class and by coach, active/new/churned
+members for 12 months, revenue split by class vs plan vs other (allocated amounts; unallocated credit
+shown separately). Payroll: `coaches.pay_mode` (`none | session | percent`) and `pay_rate`; a "session
+held" is a class date with any attendance record; pay = rate × sessions, or percent × allocated revenue
+of the coach's classes in that month. Printable monthly statement per coach. CSV exports reuse
+`send_csv` (BOM, formula-injection guard, `default-src 'none'`). Admin only; coaches get 403.
+**Consequences:** payroll is a calculation aid, not accounting: no payout records, no proration for
+substitutes, and attendance recorded late changes a past month's figure.
+
+## ADR-018: In-app notifications for staff (v4)
+**Decision:** a `notifications` table, one row per recipient, `UNIQUE(user_id, dedupe_key)` with
+`INSERT IGNORE`, so every producer is idempotent. Producers: a successful online payment (admins,
+immediately, key `pay:<tx>`), and a daily pass on the first staff request of the day (no cron):
+expiring plans, overdue debts (admins: club summary; coaches: own athletes), birthdays. The bell in the
+top bar shows the unread count (server-rendered, refreshed by a small JSON poll `notifications/count`
+while the page is visible). Read notifications older than 60 days are pruned. No browser push.
+
+## ADR-019: PWA without caching private data (v4)
+**Decision:** two manifests served by PHP (`pwa/manifest?app=staff|portal`, club name, local PNG
+icons incl. maskable) and one service worker at the app root (`sw.js`, scope = install folder, works in
+subfolders). It precaches a static shell (CSS, JS, fonts, icons, `offline.html`) and serves static
+assets stale-while-revalidate. Navigations always go to the network and are never cached; when offline
+the offline page is shown. JSON, POST and cross-origin requests are not intercepted. The cache is named
+per version and old caches are deleted on activate. `worker-src 'self'` and `manifest-src 'self'` in CSP.
+**Consequences:** nothing an athlete or coach has seen is left on a shared phone; no offline data entry.
+
 ## Threat model (STRIDE summary)
 | Threat | Mitigation |
 |---|---|
@@ -193,3 +284,17 @@ quick-check that still requires a staff session and the coach's class scope.
 | Spam / cost: SMS (v3) | admin-only triggers, per-athlete throttle, per-run cap, log driver by default, env kill switch for test servers |
 | Forgery: QR check-in link (v3) | HMAC tag (install key) + staff session + coach class scope |
 | Injection: CSV import (v3) | size/row caps, parsed as data only, every field validated (national code checksum, mobile, Jalali date), preview token bound to the session |
+| Tampering: online payment amount (v4) | amount recomputed on the server from the ledger; browser sends only a selection; verify uses the stored amount; Zibal's returned amount compared; mismatch -> failed + audit |
+| Spoofing: forged gateway callback (v4) | random per-transaction token (`hash_equals`), returned authority must equal the stored one, verification happens server-to-server with the gateway; tamper attempts audited |
+| Replay / race: double recording (v4) | conditional claim `pending -> verifying`, row lock + UNIQUE `payment_id`, replays only render the stored result; re-check of a paid row is a no-op |
+| IDOR: paying or viewing others' charges (v4) | portal identity from the session only, charge ids filtered to the athlete's own open charges, receipt ownership in the WHERE clause |
+| Repudiation: online payments (v4) | `gateway_transactions` keeps status, codes, ref, masked card, IP, timestamps; activity log for start, mismatch, tamper and success |
+| Info disclosure: merchant id (v4) | encrypted at rest, never rendered, fixed gateway hosts (no SSRF), HTTPS only, CSP `form-action` limited to the chosen gateway |
+| DoS / cost: payment spam (v4) | 10 new transactions per athlete per hour, minimum amount |
+| Spoofing: OTP brute force (v4) | 10^6 codes, 5 tries per code then burnt, 10-minute TTL, per-IP verify cap (20/h), code stored as keyed HMAC, single-use claim |
+| Enumeration / SMS bombing via reset (v4) | identical answer for unknown accounts, 3 codes/identifier/hour + 60 s cooldown + 10 requests/IP/hour for known and unknown alike, only with a real SMS driver |
+| Info disclosure: OTP in logs (v4) | SMS log stores the text with the code masked |
+| Spoofing: kiosk check-in (v4) | staff session required, QR carries an HMAC tag (forged or foreign QR -> 404), coach class scope on lookup and check-in, CSRF on every POST |
+| Tampering: session pack double spend (v4) | single conditional UPDATE (never below zero, only inside validity), duplicate same-day check-in needs explicit force, admin void restores the session |
+| Privacy: kiosk camera (v4) | `Permissions-Policy: camera=(self)` on the kiosk page only; frames are decoded in the browser and never uploaded |
+| Info disclosure: PWA cache on shared phones (v4) | service worker caches static files only; pages and JSON never cached |
