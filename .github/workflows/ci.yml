@@ -43,12 +43,15 @@ jobs:
       - uses: shivammathur/setup-php@v2
         with:
           php-version: ${{ matrix.php }}
-          extensions: pdo_mysql, mbstring, gd, fileinfo
+          extensions: pdo_mysql, mbstring, gd, fileinfo, zlib, curl, sodium, openssl
           tools: none
           coverage: none
 
       - name: Lint (php -l)
         run: bash tests/lint.sh
+
+      - name: Unit tests (SMS drivers via fake transport, crypto, CSV parser, schedule lanes, QR)
+        run: php tests/unit_test.php
 
       - name: End-to-end install test
         env:

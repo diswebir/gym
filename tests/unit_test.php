@@ -1,0 +1,141 @@
+<?php
+declare(strict_types=1);
+/**
+ * Unit tests that need no database and no network (run: php tests/unit_test.php).
+ * SMS drivers are exercised through a fake HTTP transport: request shape + response parsing.
+ * Nothing here can send a real SMS.
+ */
+putenv('GYM_SMS_FORCE_LOG=1');
+require __DIR__ . '/../app/bootstrap.php';
+define('BASE_URL', '/');
+define('APP_NAME', 'باشگاه تست');
+define('APP_SECRET', str_repeat('k', 64));
+ini_set('display_errors', '1');
+ini_set('error_log', '');
+
+$pass = 0;
+$fail = 0;
+function ok(string $name, bool $cond, string $detail = ''): void
+{
+    global $pass, $fail;
+    if ($cond) {
+        $pass++;
+        echo "  ok   $name\n";
+    } else {
+        $fail++;
+        echo "  FAIL $name" . ($detail !== '' ? " — $detail" : '') . "\n";
+    }
+}
+
+echo "== SMS helpers\n";
+ok('normalizeMobile 09..', Sms::normalizeMobile('۰۹۱۲ ۱۲۳ ۴۵۶۷') === '09121234567');
+ok('normalizeMobile +98..', Sms::normalizeMobile('+989121234567') === '09121234567');
+ok('normalizeMobile 0098..', Sms::normalizeMobile('00989121234567') === '09121234567');
+ok('normalizeMobile 912..', Sms::normalizeMobile('9121234567') === '09121234567');
+ok('normalizeMobile rejects landline', Sms::normalizeMobile('02188776655') === null);
+ok('e164 mobile', Sms::e164('09121234567') === '+989121234567');
+ok('e164 line number', Sms::e164('3000505') === '+983000505');
+$r = Sms::render('{name} عزیز، مانده {balance} در {club}. {unknown}', ['name' => 'علی', 'balance' => '120000 تومان']);
+ok('render fills vars, Persian digits, strips unknown', $r === 'علی عزیز، مانده ۱۲۰۰۰۰ تومان در باشگاه تست.', $r);
+ok('forced log driver via env', Sms::forcedLog() && Sms::driverName() === 'log');
+ok('log driver sends nothing', (new LogSmsDriver())->send('09121234567', 'x')['ok'] === true);
+
+echo "== SMS drivers (fake transport)\n";
+$calls = [];
+$reply = [200, ''];
+SmsHttp::$transport = static function (string $m, string $url, array $h, string $body) use (&$calls, &$reply): array {
+    $calls[] = compact('m', 'url', 'h', 'body');
+    return $reply;
+};
+// Kavenegar
+$reply = [200, json_encode(['return' => ['status' => 200, 'message' => 'تایید شد'], 'entries' => [['messageid' => 8792343, 'status' => 1]]])];
+$res = (new KavenegarSmsDriver('KEY/../x', '10004346'))->send('09121234567', 'سلام');
+$c = end($calls);
+parse_str($c['body'], $form);
+ok('kavenegar: POST to /v1/{key}/sms/send.json (key url-encoded)', $c['url'] === 'https://api.kavenegar.com/v1/KEY%2F..%2Fx/sms/send.json', $c['url']);
+ok('kavenegar: form receptor/sender/message', $form === ['receptor' => '09121234567', 'sender' => '10004346', 'message' => 'سلام'], json_encode($form));
+ok('kavenegar: success + messageid', $res['ok'] && $res['ref'] === '8792343', json_encode($res));
+$reply = [401, json_encode(['return' => ['status' => 403, 'message' => 'کلید نامعتبر'], 'entries' => null])];
+$res = (new KavenegarSmsDriver('bad', ''))->send('09121234567', 'x');
+ok('kavenegar: error surfaced', !$res['ok'] && strpos((string)$res['error'], '403') !== false, json_encode($res));
+// IPPanel Edge
+$reply = [200, json_encode(['data' => ['message_outbox_ids' => [5551]], 'meta' => ['status' => true, 'message' => 'ok']])];
+$res = (new IppanelSmsDriver('TOKEN', '3000505'))->send('09121234567', 'سلام');
+$c = end($calls);
+$j = json_decode($c['body'], true);
+ok('ippanel: POST edge /v1/api/send', $c['url'] === 'https://edge.ippanel.com/v1/api/send');
+ok('ippanel: Authorization header = token', in_array('Authorization: TOKEN', $c['h'], true));
+ok('ippanel: webservice payload in E.164', $j['sending_type'] === 'webservice' && $j['from_number'] === '+983000505' && $j['params']['recipients'] === ['+989121234567'] && $j['message'] === 'سلام', $c['body']);
+ok('ippanel: success + outbox id', $res['ok'] && $res['ref'] === '5551', json_encode($res));
+$reply = [401, json_encode(['meta' => ['status' => false, 'message' => 'unauthorized'], 'data' => null])];
+ok('ippanel: error surfaced', !(new IppanelSmsDriver('x', '1'))->send('09121234567', 'x')['ok']);
+// MeliPayamak console
+$reply = [200, json_encode(['recId' => 3741437414, 'status' => ''])];
+$res = (new MelipayamakSmsDriver('TOK', '50001'))->send('09121234567', 'سلام');
+$c = end($calls);
+ok('melipayamak: POST console /api/send/simple/{token}', $c['url'] === 'https://console.melipayamak.com/api/send/simple/TOK');
+ok('melipayamak: JSON from/to/text', json_decode($c['body'], true) === ['from' => '50001', 'to' => '09121234567', 'text' => 'سلام'], $c['body']);
+ok('melipayamak: success + recId', $res['ok'] && $res['ref'] === '3741437414', json_encode($res));
+$reply = [200, json_encode(['recId' => 0, 'status' => 'نام کاربری یا رمز عبور اشتباه'])];
+ok('melipayamak: error code surfaced', !(new MelipayamakSmsDriver('x', '1'))->send('09121234567', 'x')['ok']);
+SmsHttp::$transport = null;
+
+echo "== Crypto\n";
+$enc = Crypto::encrypt('my-secret-api-key');
+ok('encrypt is not plaintext', $enc !== '' && strpos($enc, 'my-secret') === false);
+ok('decrypt round-trip', Crypto::decrypt($enc) === 'my-secret-api-key');
+$tampered = substr($enc, 0, -3) . (substr($enc, -3) === 'AAA' ? 'BBB' : 'AAA');
+ok('tampered ciphertext -> null', Crypto::decrypt($tampered) === null);
+ok('garbage -> null', Crypto::decrypt('zz:abc') === null);
+ok('tag is stable and keyed', Crypto::tag('checkin|5') === Crypto::tag('checkin|5') && Crypto::tag('checkin|5') !== Crypto::tag('checkin|6'));
+
+echo "== CSV import parsing\n";
+$p = ImportController::parse("\xEF\xBB\xBFنام;نام خانوادگی;کد ملی;موبایل;ستون اضافه\nعلی;محمدی;0499370899;09121234567;x\n;;;;\nسارا;کریمی;;۰۹۱۲۰۰۰۰۰۰۱;\n");
+ok('BOM + semicolon + Persian headers', count($p['rows']) === 2 && $p['rows'][0]['national_code'] === '0499370899' && $p['rows'][1]['mobile'] === '۰۹۱۲۰۰۰۰۰۰۱', json_encode($p['rows'], JSON_UNESCAPED_UNICODE));
+ok('unknown columns reported as ignored', $p['ignored'] === ['ستون اضافه']);
+$p = ImportController::parse("first_name,last_name,birth_date\r\nReza,P,1370/01/01\r\n");
+ok('English headers + CRLF', $p['rows'][0]['first_name'] === 'Reza' && $p['rows'][0]['birth_date'] === '1370/01/01');
+$p = ImportController::parse("نام\tنام\u{200C}خانوادگی\nمینا\tنوری\n");
+ok('tab delimiter + ZWNJ header', $p['rows'][0]['last_name'] === 'نوری', json_encode($p, JSON_UNESCAPED_UNICODE));
+$p = ImportController::parse("\"نام\",\"نام خانوادگی\",\"یادداشت\"\n\"علی\",\"رضایی\",\"خط اول، با ویرگول\"\n");
+ok('quoted cell with comma', $p['rows'][0]['notes'] === 'خط اول، با ویرگول');
+$win = @iconv('UTF-8', 'WINDOWS-1256', "نام,نام خانوادگی\nعلی,رضایی\n");
+if ($win !== false) {
+    $p = ImportController::parse($win);
+    ok('Windows-1256 (Excel on Persian Windows) converted', $p['rows'][0]['first_name'] === 'علی', json_encode($p['rows'], JSON_UNESCAPED_UNICODE));
+} else {
+    echo "  skip Windows-1256 (iconv has no CP1256 here)\n";
+}
+foreach (['' => 'empty file', "کد ملی,موبایل\n1,2\n" => 'missing name columns', "نام,نام خانوادگی\n" => 'header only'] as $csv => $label) {
+    try {
+        ImportController::parse($csv);
+        ok("rejects $label", false);
+    } catch (RuntimeException $e) {
+        ok("rejects $label", true);
+    }
+}
+$big = "نام,نام خانوادگی\n" . str_repeat("الف,ب\n", ImportController::MAX_ROWS + 1);
+try {
+    ImportController::parse($big);
+    ok('rejects more than MAX_ROWS', false);
+} catch (RuntimeException $e) {
+    ok('rejects more than MAX_ROWS', true);
+}
+
+echo "== Schedule lanes\n";
+$mk = static fn(int $id, string $s, string $e) => ['id' => $id, 'start_time' => $s, 'end_time' => $e];
+$l = ScheduleController::lanes([$mk(1, '17:00:00', '18:00:00'), $mk(2, '17:30:00', '19:00:00'), $mk(3, '19:00:00', '20:00:00'), $mk(4, '17:45:00', '18:15:00')]);
+$by = [];
+foreach ($l as $x) {
+    $by[$x['class']['id']] = [$x['lane'], $x['lanes']];
+}
+ok('overlapping classes get distinct lanes', $by[1][0] !== $by[2][0] && $by[4][0] !== $by[1][0] && $by[4][0] !== $by[2][0], json_encode($by));
+ok('lane count of the overlap group = 3', $by[1][1] === 3 && $by[2][1] === 3 && $by[4][1] === 3, json_encode($by));
+ok('class after the group starts a new group (1 lane)', $by[3] === [0, 1], json_encode($by));
+
+echo "== QR\n";
+$svg = Qr::svg('https://example.ir/index.php?r=checkin&a=1&k=abc', 'QR');
+ok('QR renders as inline SVG path', strpos($svg, '<svg class="qr"') === 0 && strpos($svg, '<path fill="#000" d="M') !== false);
+
+echo "\n$pass passed, $fail failed (PHP " . PHP_VERSION . ")\n";
+exit($fail ? 1 : 0);
