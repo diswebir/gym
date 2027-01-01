@@ -11,7 +11,8 @@ $dayLabel = static function (string $d): string {
   <div>
     <p class="band-eyebrow" id="hero-h">سلام <?= e($me['first_name']) ?>، جلسه بعدی شما</p>
     <?php if ($next): ?>
-      <p class="portal-hero-when"><?= e($dayLabel($next['date'])) ?> <span class="num"><?= e(time_fa($next['class']['start_time'])) ?></span></p>
+      <?php $live = $next['date'] === today_sql() && $next['class']['start_time'] <= date('H:i:s'); ?>
+      <p class="portal-hero-when"><?php if ($live): ?>همین حالا <span class="band-now">در حال برگزاری</span><?php else: ?><?= e($dayLabel($next['date'])) ?> <span class="num"><?= e(time_fa($next['class']['start_time'])) ?></span><?php endif; ?></p>
       <p class="portal-hero-what"><?= e($next['class']['title']) ?> <small><?= e($next['class']['sport_name']) ?><?= $next['class']['coach_name'] ? ' · مربی: ' . e($next['class']['coach_name']) : '' ?><?= $next['class']['location'] ? ' · ' . e($next['class']['location']) : '' ?></small></p>
       <p class="band-meta num"><?= e(jdate_long($next['date'])) ?> · تا <?= e(time_fa($next['class']['end_time'])) ?></p>
     <?php else: ?>

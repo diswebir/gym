@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-Dev-only browser test of the v1 -> v2 upgrade on a REAL v1 install that already has data
+Dev-only browser test of upgrading a REAL older install (v1 or v2) that already has data
 (created by running tools/e2e.py against v1). Upload the new files over it first, keeping
 config/ and storage/, then:
 
