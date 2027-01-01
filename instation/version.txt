@@ -1,3 +1,3 @@
-version=1.0.0
-sha256=b7234a20c510d5d01474ffbc5bd3ca06399edaf57b80282bc8086dc4a2cba801
+version=2.0.0
+sha256=d61afd999ff6e21db04a89c3a82dad57cc9ac006580c50be32c23ba0db4692a3
 upload: extract gym.zip into public_html (or a subfolder) and open /install/
