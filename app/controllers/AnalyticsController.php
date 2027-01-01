@@ -11,7 +11,7 @@ final class AnalyticsController
         $tab = get_str('tab', 12);
         $tab = in_array($tab, self::TABS, true) ? $tab : 'attendance';
         [$from, $to, $label] = Analytics::monthFromKey(get_str('m', 8));
-        $data = ['title' => 'گزارش‌ها و تحلیل', 'nav' => 'analytics', 'tab' => $tab, 'from' => $from, 'to' => $to, 'label' => $label,
+        $data = ['title' => 'تحلیل و حق‌الزحمه', 'nav' => 'analytics', 'tab' => $tab, 'from' => $from, 'to' => $to, 'label' => $label,
             'mkey' => Analytics::monthKey($from), 'months' => array_reverse(Analytics::months(12))];
         switch ($tab) {
             case 'attendance':

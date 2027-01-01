@@ -598,6 +598,7 @@ input.jdate { text-align: center; letter-spacing: .03em; font-variant-numeric: t
 .facts { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: var(--s3) var(--s5); margin: 0; }
 .facts dt { font-size: var(--t-xs); color: var(--muted); }
 .facts dd { margin: 0; font-weight: 500; }
+[dir="rtl"] .facts dd[dir="ltr"] { text-align: right; }
 .profile-actions { display: grid; gap: var(--s2); }
 .balance-pill { display: inline-flex; align-items: center; gap: 6px; padding: .15rem .7rem; border-radius: var(--r-pill); font-weight: 700; font-size: var(--t-sm); }
 .balance-pill.is-debt { background: var(--danger-soft); color: var(--danger); }
@@ -1574,7 +1575,7 @@ td.primary .pick + .cell-person { vertical-align: middle; }
 .kiosk-choice-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(180px, 1fr)); gap: var(--s3); }
 .kiosk-choice { display: grid; justify-items: center; gap: var(--s2); padding: var(--s5); border: 1px solid var(--line-strong); border-radius: var(--r-surface); text-decoration: none; color: var(--ink); font-size: var(--t-lg); }
 @media (hover: hover) { .kiosk-choice:hover { border-color: var(--brand); background: var(--brand-soft); color: var(--ink); } }
-.kcard { background: var(--surface); border: 1px solid var(--line); border-radius: var(--r-surface); overflow: hidden; display: grid; align-content: start; border-block-start: 8px solid var(--ok); }
+.kcard { background: var(--surface); border: 1px solid var(--line); border-radius: var(--r-surface); overflow: hidden; overflow: clip; display: grid; align-content: start; border-block-start: 8px solid var(--ok); }
 .kcard.kcard-warn { border-block-start-color: #e0a100; }
 .kcard.kcard-danger { border-block-start-color: var(--danger); }
 .kcard-head { display: flex; gap: var(--s5); align-items: center; padding: var(--s5) var(--s6); }
@@ -1608,7 +1609,9 @@ ul.kcard-alerts .icon { inline-size: 22px; block-size: 22px; flex: none; }
 .kopt.is-off { opacity: .55; cursor: not-allowed; }
 .kopt-none { min-block-size: 48px; }
 .kopt-none .kopt-body strong { font-size: var(--t-md); font-weight: 500; color: var(--muted); }
-.kcard-actions { display: grid; gap: var(--s2); }
+/* Primary action stays reachable on a landscape tablet without scrolling past the options. */
+.kcard-actions { display: grid; gap: var(--s2); position: sticky; inset-block-end: 0; z-index: 1; background: var(--surface);
+  margin: 0 calc(-1 * var(--s6)) calc(-1 * var(--s6)); padding: var(--s3) var(--s6) var(--s5); border-block-start: 1px solid var(--line); }
 .btn-xl { min-block-size: 72px; font-size: var(--t-xl); border-radius: 14px; }
 .btn-xl .icon { inline-size: 28px; block-size: 28px; }
 .kcard-note { color: var(--danger); font-weight: 700; text-align: center; }

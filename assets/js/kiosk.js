@@ -60,10 +60,18 @@
 
   // ---------------- clock, fullscreen, wake lock ----------------
   var clock = document.querySelector('[data-clock]');
+  // Club time (settings timezone), not the device's: a tablet left on UTC still shows Tehran time.
+  var tz = root.getAttribute('data-tz') || '';
+  function hm() {
+    var d = new Date();
+    if (tz && window.Intl) {
+      try { return new Intl.DateTimeFormat('en-GB', { hour: '2-digit', minute: '2-digit', hour12: false, timeZone: tz }).format(d); } catch (e) {}
+    }
+    return (d.getHours() < 10 ? '0' : '') + d.getHours() + ':' + (d.getMinutes() < 10 ? '0' : '') + d.getMinutes();
+  }
   function tick() {
     if (!clock) { return; }
-    var d = new Date();
-    clock.textContent = toFa((d.getHours() < 10 ? '0' : '') + d.getHours() + ':' + (d.getMinutes() < 10 ? '0' : '') + d.getMinutes());
+    clock.textContent = toFa(hm());
   }
   tick(); setInterval(tick, 15000);
   document.querySelectorAll('[data-fullscreen]').forEach(function (b) {
@@ -200,10 +208,9 @@
     var list = document.querySelector('[data-today-list]');
     if (list && j.name) {
       var li = document.createElement('li');
-      var d = new Date();
       var n = document.createElement('span'); n.textContent = j.name;
       var t = document.createElement('span'); t.className = 'num';
-      t.textContent = toFa((d.getHours() < 10 ? '0' : '') + d.getHours() + ':' + (d.getMinutes() < 10 ? '0' : '') + d.getMinutes());
+      t.textContent = toFa(hm());
       li.appendChild(n); li.appendChild(t); list.prepend(li);
       while (list.children.length > 5) { list.removeChild(list.lastChild); }
     }

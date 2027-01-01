@@ -27,7 +27,7 @@ mkdir -p "$STAGE/gym"
 
 # Tracked + untracked-but-not-ignored files (so local config, uploads, logs never ship).
 git ls-files --cached --others --exclude-standard -z \
-  | grep -zvE '^(\.git/|\.github/|tests/|tools/|instation/|dist/|docs/|\.gitignore$|\.gitattributes$|\.editorconfig$)' \
+  | grep -zvE '^(\.git/|\.github/|tests/|tools/|instation/|dist/|docs/|screens/|\.gitignore$|\.gitattributes$|\.editorconfig$)' \
   | while IFS= read -r -d '' f; do
       [[ -f "$f" ]] || continue
       mkdir -p "$STAGE/gym/$(dirname "$f")"

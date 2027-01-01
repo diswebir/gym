@@ -1,4 +1,4 @@
-<div class="kiosk" data-kiosk data-lookup="<?= e(url('kiosk/lookup')) ?>" data-csrf="<?= e(csrf_token()) ?>" data-jsqr="<?= e(asset('js/vendor/jsQR.js')) ?>">
+<div class="kiosk" data-kiosk data-tz="<?= e(date_default_timezone_get()) ?>" data-lookup="<?= e(url('kiosk/lookup')) ?>" data-csrf="<?= e(csrf_token()) ?>" data-jsqr="<?= e(asset('js/vendor/jsQR.js')) ?>">
   <section class="kiosk-scan" aria-label="شناسایی ورزشکار">
     <div class="seg kiosk-modes" role="tablist" aria-label="روش شناسایی">
       <button type="button" role="tab" aria-selected="true" aria-controls="k-cam" data-mode="camera"><?= icon('camera') ?><span>اسکن QR کارت</span></button>

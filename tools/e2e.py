@@ -576,7 +576,7 @@ with sync_playwright() as p:
         check(f"v4: [{theme}] portal finance offers online payment", pp.locator("a[href*='portal/pay']").count() >= 1)
         pp.goto(u("portal/pay"))
         check(f"v4: [{theme}] pay page renders without horizontal overflow", pp.locator("[data-pay-form]").count() == 1 and no_overflow(pp))
-        shot4(pp, f"portal-pay-mobile-{theme}")
+        shot4(pp, f"portal-pay-mobile-{theme}", full=False)
         if theme == "dark":
             pc.close()
             continue
@@ -594,7 +594,8 @@ with sync_playwright() as p:
             boxes.nth(0).check()
             part = pp.inner_text("[data-pay-total]")
             check("v4: paying only the oldest bill lowers the total", part != total_all, f"{part} vs {total_all}")
-        shot4(pp, "portal-pay-charges-mobile-light")
+        pp.locator("[data-pay-charges]").scroll_into_view_if_needed()
+        shot4(pp, "portal-pay-charges-mobile-light", full=False)
         with pp.expect_navigation(url=re.compile(r"r=pay/callback"), timeout=15000):
             pp.click("[data-pay-btn]")
         pp.wait_for_load_state()
@@ -623,6 +624,8 @@ with sync_playwright() as p:
         kp.click("#k-typed button[type=submit]")
         kp.wait_for_selector(f".kcard[data-card='{amir_id}']", timeout=6000)
         check(f"v4: [{theme}] typed national code finds the athlete card", kp.locator(".kcard input[name=membership_id]").count() >= 1)
+        box = kp.locator("[data-checkin-btn]").bounding_box()
+        check(f"v4: [{theme}] check-in button visible without scrolling on a landscape tablet", box is not None and box["y"] + box["height"] <= 768, str(box))
         shot4(kp, f"kiosk-card-tablet-{theme}", full=False)
         if theme == "light":
             kp.click("[data-checkin-btn]")

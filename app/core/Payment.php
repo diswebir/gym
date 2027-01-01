@@ -394,7 +394,7 @@ final class Payment
             $a = DB::one('SELECT first_name, last_name FROM {athletes} WHERE id = ?', [(int)$tx['athlete_id']]);
             $who = ($a['first_name'] ?? '') . ' ' . ($a['last_name'] ?? '');
             Activity::log('payment.online', 'پرداخت آنلاین ' . money((int)$tx['amount']) . ' از ' . $who, 'finance/receipt', (int)$tx['payment_id']);
-            Notify::toAdmins('payment', 'پرداخت آنلاین: ' . money((int)$tx['amount']), $who . ' · پیگیری ' . $tx['ref_id'],
+            Notify::toAdmins('payment', 'پرداخت آنلاین: ' . money((int)$tx['amount']), $who . ' · پیگیری ' . fa((string)$tx['ref_id']),
                 'finance/receipt', ['id' => (int)$tx['payment_id']], 'pay:' . $tx['id']);
             if (Sms::enabled('payment')) {
                 $bal = Ledger::balances([(int)$tx['athlete_id']])[(int)$tx['athlete_id']] ?? 0;
