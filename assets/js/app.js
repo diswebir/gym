@@ -79,6 +79,11 @@
       // Disable on the next tick so the button's own name/value is still submitted.
       setTimeout(function () { btn.disabled = true; }, 0);
     }
+    if (form.hasAttribute('data-download')) {
+      // A file download does not navigate away: give the button back after a moment.
+      setTimeout(function () { if (btn) { btn.removeAttribute('aria-busy'); btn.disabled = false; } }, 2500);
+      return;
+    }
     if (form.method.toLowerCase() === 'post' || form.hasAttribute('data-busy')) { startLoad(); }
   }
 
@@ -114,6 +119,105 @@
       return;
     }
     if (!e.defaultPrevented && form.method.toLowerCase() === 'post') { markBusy(form, e.submitter); }
+  });
+
+  // ---- Form dialogs: a link with data-dialog opens its <template> form in #form-dialog.
+  // Without JS (or without <dialog> support) the link simply opens the full-page form. ----
+  var fdlg = document.getElementById('form-dialog');
+  var fdlgOpener = null;
+  if (fdlg && typeof fdlg.showModal === 'function') {
+    document.addEventListener('click', function (e) {
+      var a = e.target.closest && e.target.closest('[data-dialog]');
+      if (!a || e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey) { return; }
+      var tpl = document.getElementById(a.getAttribute('data-dialog'));
+      if (!tpl || !tpl.content) { return; }
+      e.preventDefault();
+      var slot = fdlg.querySelector('[data-dialog-slot]');
+      slot.innerHTML = '';
+      slot.appendChild(tpl.content.cloneNode(true));
+      var form = slot.querySelector('form');
+      if (form && a.getAttribute('data-action')) { form.setAttribute('action', a.getAttribute('data-action')); }
+      fdlg.querySelector('#form-dialog-title').textContent = a.getAttribute('data-title') || '';
+      var txt = fdlg.querySelector('#form-dialog-text');
+      txt.textContent = a.getAttribute('data-text') || '';
+      txt.hidden = !a.getAttribute('data-text');
+      fdlgOpener = a;
+      fdlg.showModal();
+      var first = slot.querySelector('textarea, select, input:not([type=hidden]):not([type=radio]):not([type=checkbox])') || slot.querySelector('input:not([type=hidden])');
+      if (first) { first.focus(); }
+    });
+    fdlg.addEventListener('click', function (e) {
+      if (e.target.closest('[data-dialog-close]')) { fdlg.close(); }
+      else if (e.target === fdlg) { fdlg.close(); } // click on the backdrop
+    });
+    fdlg.addEventListener('close', function () {
+      fdlg.querySelector('[data-dialog-slot]').innerHTML = '';
+      if (fdlgOpener && fdlgOpener.focus) { fdlgOpener.focus(); }
+    });
+  }
+
+  // ---- Global search: live suggestions (listbox, keyboard navigable). Enter without a choice submits the form. ----
+  document.querySelectorAll('[data-live-search]').forEach(function (form) {
+    var input = form.querySelector('input[type=search]'), list = form.querySelector('[role=listbox]');
+    if (!input || !list || !window.fetch) { return; }
+    var timer = null, active = -1, last = '';
+    function close() { list.hidden = true; list.innerHTML = ''; input.setAttribute('aria-expanded', 'false'); input.removeAttribute('aria-activedescendant'); active = -1; }
+    function setActive(i) {
+      var opts = list.querySelectorAll('[role=option]');
+      if (!opts.length) { return; }
+      active = (i + opts.length) % opts.length;
+      opts.forEach(function (o, k) { o.setAttribute('aria-selected', k === active ? 'true' : 'false'); });
+      input.setAttribute('aria-activedescendant', opts[active].id);
+    }
+    function render(data) {
+      list.innerHTML = '';
+      if (!data.items.length) {
+        var e = document.createElement('li'); e.className = 'qs-empty'; e.textContent = 'نتیجه‌ای پیدا نشد'; list.appendChild(e);
+      }
+      data.items.forEach(function (it, k) {
+        var li = document.createElement('li'); li.setAttribute('role', 'option'); li.id = 'qs-opt-' + k; li.setAttribute('aria-selected', 'false');
+        var a = document.createElement('a'); a.href = it.url; a.tabIndex = -1;
+        var t = document.createElement('span'); t.className = 'qs-type'; t.textContent = it.type;
+        var l = document.createElement('strong'); l.textContent = it.label;
+        var s = document.createElement('small'); s.textContent = it.sub || '';
+        a.appendChild(t); a.appendChild(l); a.appendChild(s); li.appendChild(a); list.appendChild(li);
+      });
+      var all = document.createElement('li'); all.className = 'qs-all';
+      var aa = document.createElement('a'); aa.href = data.all; aa.textContent = 'همه نتایج «' + data.q + '»'; all.appendChild(aa); list.appendChild(all);
+      list.hidden = false; input.setAttribute('aria-expanded', 'true'); active = -1;
+    }
+    input.addEventListener('input', function () {
+      clearTimeout(timer);
+      var q = input.value.trim();
+      if (q.length < 2) { close(); return; }
+      timer = setTimeout(function () {
+        if (q === last) { return; }
+        last = q;
+        fetch(form.getAttribute('data-live-search') + '&q=' + encodeURIComponent(q), { credentials: 'same-origin', headers: { 'Accept': 'application/json' } })
+          .then(function (r) { return r.ok ? r.json() : null; })
+          .then(function (d) { if (d && input.value.trim() === q) { render(d); } })
+          .catch(function () {});
+      }, 180);
+    });
+    input.addEventListener('keydown', function (e) {
+      if (list.hidden) { return; }
+      if (e.key === 'ArrowDown') { e.preventDefault(); setActive(active + 1); }
+      else if (e.key === 'ArrowUp') { e.preventDefault(); setActive(active - 1); }
+      else if (e.key === 'Escape') { close(); }
+      else if (e.key === 'Enter' && active >= 0) {
+        e.preventDefault();
+        var a = list.querySelectorAll('[role=option]')[active].querySelector('a');
+        startLoad(); window.location.href = a.href;
+      }
+    });
+    input.addEventListener('blur', function () { setTimeout(close, 150); });
+  });
+
+  // ---- "Select all" checkbox for a bulk form (inputs may live outside it via form="...") ----
+  document.querySelectorAll('[data-check-all]').forEach(function (all) {
+    var id = all.getAttribute('data-check-all');
+    function boxes() { return document.querySelectorAll('input[type=checkbox][form="' + id + '"]:not(:disabled)'); }
+    all.addEventListener('change', function () { boxes().forEach(function (b) { b.checked = all.checked; }); });
   });
 
   // ---- Filters that apply on change ----

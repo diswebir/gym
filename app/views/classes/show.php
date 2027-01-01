@@ -16,6 +16,22 @@
     </div>
   </div>
 </section>
+<?php if ($feeImpact !== null): ?>
+<section class="callout" aria-labelledby="fee-h">
+  <span class="callout-icon" aria-hidden="true"><?= icon('wallet') ?></span>
+  <div class="grow">
+    <h2 id="fee-h">شهریه کلاس به <?= e(money((int)$class['fee'])) ?> تغییر کرد</h2>
+    <p><?= $feeImpact ? efa(count($feeImpact)) . ' صورتحساب پرداخت‌نشده (یا ناقص) در دوره جاری و آینده با شهریه قبلی صادر شده است. شهریه جدید روی آن‌ها هم اعمال شود؟ تخفیف هر ثبت‌نام حفظ می‌شود.' : 'صورتحساب باز دوره جاری وجود ندارد؛ شهریه جدید از دوره بعد اعمال می‌شود.' ?></p>
+  </div>
+  <?php if ($feeImpact): ?>
+  <form method="post" action="<?= e(url('classes/apply-fee', ['id' => $class['id']])) ?>" class="btn-row">
+    <?= csrf_field() ?>
+    <button type="submit" class="btn btn-primary">اعمال روی <?= efa(count($feeImpact)) ?> صورتحساب</button>
+    <a class="btn" href="<?= e(url('classes/show', ['id' => $class['id']])) ?>">فقط از دوره بعد</a>
+  </form>
+  <?php endif; ?>
+</section>
+<?php endif; ?>
 <?php if (!(int)$class['is_active']): ?><div class="flash flash-info" role="status">این کلاس غیرفعال است.</div><?php endif; ?>
 
 <div class="grid-2 grid-wide-first">
@@ -37,12 +53,7 @@
         <td class="pin" data-label="وضعیت"><span class="badge badge-<?= e($r['status']) ?>"><?= e(t('enr.' . $r['status'])) ?></span></td>
         <?php if ($admin): ?>
         <td class="actions">
-          <?php if ($r['status'] === 'active'): ?>
-          <form method="post" action="<?= e(url('enrollments/end', ['id' => $r['id']])) ?>" class="inline" data-confirm="ثبت‌نام این ورزشکار پایان یابد؟">
-            <?= csrf_field() ?><input type="hidden" name="back" value="class"><input type="hidden" name="status" value="ended">
-            <button class="btn btn-sm btn-ghost" type="submit">پایان ثبت‌نام</button>
-          </form>
-          <?php endif; ?>
+          <?= partial('enrollment_actions', ['en' => $r + ['class_title' => $class['title']], 'back' => 'class']) ?>
         </td>
         <?php endif; ?>
       </tr>
@@ -103,3 +114,5 @@
     </section>
   </div>
 </div>
+
+<?php if ($admin): ?><template id="tpl-enr-end"><?= partial('enrollment_end_form', ['inDialog' => true, 'back' => 'class']) ?></template><?php endif; ?>

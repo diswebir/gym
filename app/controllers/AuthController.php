@@ -12,7 +12,11 @@ final class AuthController
             $password = is_string($_POST['password'] ?? null) ? $_POST['password'] : '';
             $result = Auth::attempt($username, $password);
             if ($result === 'ok') {
+                Activity::log('auth.login', 'ورود به پنل (' . (Auth::user()['full_name'] ?? $username) . ')');
                 redirect('dashboard');
+            }
+            if ($result === 'locked') {
+                Activity::log('auth.locked', 'ورود برای «' . mb_substr($username, 0, 40) . '» به دلیل تلاش‌های ناموفق موقتاً قفل شد');
             }
             $error = $result === 'locked' ? t('flash.login_locked') : t('flash.login_failed');
             http_response_code($result === 'locked' ? 429 : 200);

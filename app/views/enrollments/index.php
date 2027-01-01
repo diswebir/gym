@@ -66,16 +66,7 @@
         <td class="num" data-label="تا"><?= e(jdate_fa($r['end_date'])) ?></td>
         <td class="pin" data-label="وضعیت"><span class="badge badge-<?= e($r['status']) ?>"><?= e(t('enr.' . $r['status'])) ?></span></td>
         <td class="actions">
-          <?php if ($r['status'] === 'active'): ?>
-          <form method="post" action="<?= e(url('enrollments/end', ['id' => $r['id']])) ?>" class="inline" data-confirm="ثبت‌نام پایان یابد؟">
-            <?= csrf_field() ?><input type="hidden" name="status" value="ended">
-            <button class="btn btn-sm btn-ghost" type="submit">پایان</button>
-          </form>
-          <form method="post" action="<?= e(url('enrollments/end', ['id' => $r['id']])) ?>" class="inline" data-confirm="ثبت‌نام لغو شود؟ صورتحساب‌های قبلی باقی می‌مانند و در صورت نیاز باید جداگانه باطل شوند." data-confirm-ok="لغو ثبت‌نام">
-            <?= csrf_field() ?><input type="hidden" name="status" value="cancelled">
-            <button class="btn btn-sm btn-ghost" type="submit">لغو</button>
-          </form>
-          <?php endif; ?>
+          <?= partial('enrollment_actions', ['en' => $r, 'back' => '']) ?>
         </td>
       </tr>
       <?php endforeach; ?>
@@ -85,3 +76,5 @@
     <?php endif; ?>
   </section>
 </div>
+
+<template id="tpl-enr-end"><?= partial('enrollment_end_form', ['inDialog' => true, 'back' => '']) ?></template>

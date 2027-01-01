@@ -17,6 +17,17 @@
 <div class="auth-layout">
   <aside class="auth-aside" aria-hidden="true">
     <div class="auth-brand"><span class="brand-mark brand-mark-lg"><?= e(initials(APP_NAME)) ?></span><strong><?= e(APP_NAME) ?></strong></div>
+    <?php if (!empty($portalPitch)): ?>
+    <div class="auth-pitch">
+      <h2>باشگاه، <em>در جیب شما</em>.</h2>
+      <p>برنامه کلاس‌ها، حضور و غیاب، نمودار پیشرفت و وضعیت شهریه‌تان را هر وقت خواستید ببینید.</p>
+    </div>
+    <ul class="auth-facts">
+      <li><strong>برنامه هفتگی</strong><span>و خبر جلسه‌های تعطیل</span></li>
+      <li><strong>پیشرفت من</strong><span>وزن، امتیاز و رکوردها</span></li>
+      <li><strong>رسیدها</strong><span>قابل چاپ، همیشه در دسترس</span></li>
+    </ul>
+    <?php else: ?>
     <div class="auth-pitch">
       <h2>باشگاه‌تان را <em>یک‌جا</em> اداره کنید.</h2>
       <p>کلاس‌ها، ورزشکاران، حضور و غیاب، پیشرفت و شهریه؛ همه در یک پنل فارسی و سریع.</p>
@@ -26,6 +37,7 @@
       <li><strong>شهریه خودکار</strong><span>صورتحساب، رسید و بدهی</span></li>
       <li><strong>روند پیشرفت</strong><span>نمودار برای هر ورزشکار</span></li>
     </ul>
+    <?php endif; ?>
   </aside>
   <main id="main" class="auth-main">
     <?php foreach ($flashes as $f): ?>

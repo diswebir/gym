@@ -89,15 +89,37 @@ final class FinanceController
         require_post();
         $id = get_int('id');
         $c = DB::one('SELECT * FROM {charges} WHERE id = ?', [$id]) ?? abort(404);
+        $reason = post_str('reason', 255);
+        if (mb_strlen($reason) < 3) {
+            $_SESSION['_void_errors'] = ['reason' => 'علت ابطال را بنویسید (حداقل ۳ حرف).'];
+            flash('error', 'برای ابطال، علت را وارد کنید.');
+            redirect('finance/void', ['type' => 'charge', 'id' => $id]);
+        }
         if ($c['status'] === 'open') {
-            DB::transaction(function () use ($c, $id) {
-                DB::run("UPDATE {charges} SET status = 'void', voided_by = ?, voided_at = ? WHERE id = ? AND status = 'open'", [Auth::id(), now_sql(), $id]);
-                Ledger::reallocate((int)$c['athlete_id']);
+            DB::transaction(function () use ($id, $reason) {
+                Ledger::voidCharges([$id], $reason);
             });
-            Activity::log('charge.void', 'صورتحساب «' . $c['title'] . '» باطل شد', 'athletes/show', (int)$c['athlete_id']);
+            Activity::log('charge.void', 'صورتحساب «' . $c['title'] . '» باطل شد — علت: ' . $reason, 'athletes/show', (int)$c['athlete_id']);
             flash('success', 'صورتحساب باطل شد.');
         }
         redirect('athletes/show', ['id' => (int)$c['athlete_id'], 'tab' => 'finance']);
+    }
+
+    /** Full-page void form (used when JavaScript / <dialog> is not available). */
+    public function voidForm(): void
+    {
+        $type = get_str('type', 10) === 'charge' ? 'charge' : 'payment';
+        $id = get_int('id');
+        $row = $type === 'charge'
+            ? DB::one("SELECT c.id, c.athlete_id, c.title AS label, c.amount - c.discount AS amount, c.status = 'open' AS is_open, a.first_name, a.last_name FROM {charges} c JOIN {athletes} a ON a.id = c.athlete_id WHERE c.id = ?", [$id])
+            : DB::one("SELECT p.id, p.athlete_id, CONCAT('رسید ', p.id) AS label, p.amount, p.status = 'ok' AS is_open, a.first_name, a.last_name FROM {payments} p JOIN {athletes} a ON a.id = p.athlete_id WHERE p.id = ?", [$id]);
+        $row ?? abort(404);
+        $errors = $_SESSION['_void_errors'] ?? [];
+        unset($_SESSION['_void_errors']);
+        view('finance/void', [
+            'title' => $type === 'charge' ? 'ابطال صورتحساب' : 'ابطال رسید پرداخت', 'nav' => 'finance', 'type' => $type, 'row' => $row, 'errors' => $errors,
+            'crumbs' => [[$row['first_name'] . ' ' . $row['last_name'], url('athletes/show', ['id' => $row['athlete_id'], 'tab' => 'finance'])]],
+        ]);
     }
 
     public function paymentSave(): void
@@ -151,7 +173,14 @@ final class FinanceController
             return $id;
         });
         Activity::log('payment.create', 'دریافت ' . money($amount) . ' از ' . $a['first_name'] . ' ' . $a['last_name'], 'finance/receipt', $id);
-        flash('success', 'پرداخت ثبت شد — رسید شماره ' . fa((string)$id));
+        $smsNote = '';
+        if (Sms::enabled('payment')) {
+            $bal = Ledger::balances([$athleteId])[$athleteId] ?? 0;
+            $st = Sms::toAthlete($athleteId, 'payment', ['amount' => money($amount), 'receipt' => (string)$id, 'date' => Jdate::fromSql($paidOn),
+                'balance' => $bal > 0 ? money($bal) : 'تسویه']);
+            $smsNote = $st === 'failed' ? ' (پیامک رسید ارسال نشد)' : ' — پیامک رسید ارسال شد';
+        }
+        flash('success', 'پرداخت ثبت شد — رسید شماره ' . fa((string)$id) . $smsNote);
         if (isset($_POST['print'])) {
             redirect('finance/receipt', ['id' => $id]);
         }
@@ -167,13 +196,18 @@ final class FinanceController
         $id = get_int('id');
         $p = DB::one('SELECT * FROM {payments} WHERE id = ?', [$id]) ?? abort(404);
         $reason = post_str('reason', 255);
+        if (mb_strlen($reason) < 3) {
+            $_SESSION['_void_errors'] = ['reason' => 'علت ابطال را بنویسید (حداقل ۳ حرف).'];
+            flash('error', 'برای ابطال، علت را وارد کنید.');
+            redirect('finance/void', ['type' => 'payment', 'id' => $id]);
+        }
         if ($p['status'] === 'ok') {
             DB::transaction(function () use ($p, $id, $reason) {
                 DB::run("UPDATE {payments} SET status = 'void', voided_by = ?, voided_at = ?, void_reason = ? WHERE id = ? AND status = 'ok'",
-                    [Auth::id(), now_sql(), $reason ?: null, $id]);
+                    [Auth::id(), now_sql(), $reason, $id]);
                 Ledger::reallocate((int)$p['athlete_id']);
             });
-            Activity::log('payment.void', 'رسید شماره ' . fa((string)$id) . ' (' . money((int)$p['amount']) . ') باطل شد', 'athletes/show', (int)$p['athlete_id']);
+            Activity::log('payment.void', 'رسید شماره ' . fa((string)$id) . ' (' . money((int)$p['amount']) . ') باطل شد — علت: ' . $reason, 'athletes/show', (int)$p['athlete_id']);
             flash('success', 'پرداخت باطل شد.');
         }
         redirect('athletes/show', ['id' => (int)$p['athlete_id'], 'tab' => 'finance']);

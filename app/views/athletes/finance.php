@@ -31,7 +31,7 @@ $bal = $finance['balance'];
       <?php foreach ($charges as $c): ?>
       <tr<?= $c['state'] === 'void' ? ' class="is-void"' : '' ?>>
         <td class="primary"><span><strong><?= e($c['title']) ?></strong>
-          <span class="cell-sub"><?= e(t('charge.' . $c['kind'])) ?><?= (int)$c['discount'] > 0 ? ' · تخفیف ' . e(money((int)$c['discount'])) : '' ?><?= $c['note'] ? ' · ' . e($c['note']) : '' ?></span></span></td>
+          <span class="cell-sub"><?= e(t('charge.' . $c['kind'])) ?><?= (int)$c['discount'] > 0 ? ' · تخفیف ' . e(money((int)$c['discount'])) : '' ?><?= $c['note'] ? ' · ' . e($c['note']) : '' ?><?= $c['state'] === 'void' && !empty($c['void_reason']) ? ' · علت ابطال: ' . e($c['void_reason']) : '' ?></span></span></td>
         <td class="num" data-label="سررسید"><?= e(jdate_fa($c['due_date'])) ?></td>
         <td class="amount" data-label="مبلغ"><?= e(amount_fa($c['net'])) ?></td>
         <td class="amount" data-label="پرداخت‌شده"><?= e(amount_fa($c['paid'])) ?>
@@ -39,9 +39,8 @@ $bal = $finance['balance'];
         <td data-label="وضعیت" class="pin"><span class="badge badge-dot badge-<?= e($c['state']) ?>"><?= e(t('state.' . $c['state'])) ?><?= !empty($c['partial']) ? ' (ناقص)' : '' ?></span></td>
         <td class="actions">
           <?php if ($c['state'] !== 'void'): ?>
-          <form method="post" action="<?= e(url('finance/charge-void', ['id' => $c['id']])) ?>" class="inline" data-confirm="صورتحساب «<?= e($c['title']) ?>» باطل شود؟ پرداخت‌های مرتبط به بدهی‌های دیگر منتقل می‌شوند." data-confirm-ok="باطل کن">
-            <?= csrf_field() ?><button type="submit" class="btn btn-sm btn-ghost" aria-label="ابطال صورتحساب <?= e($c['title']) ?>">ابطال</button>
-          </form>
+          <?= dialog_link('<span>ابطال</span>', url('finance/void', ['type' => 'charge', 'id' => $c['id']]), 'tpl-void', url('finance/charge-void', ['id' => $c['id']]),
+              'ابطال صورتحساب', '«' . $c['title'] . '» — ' . money((int)$c['net']) . '. پرداخت‌های تخصیص‌یافته به بدهی‌های دیگر یا اعتبار منتقل می‌شوند.', 'btn btn-sm btn-ghost', 'ابطال صورتحساب ' . $c['title']) ?>
           <?php endif; ?>
         </td>
       </tr>
@@ -125,9 +124,8 @@ $bal = $finance['balance'];
       <td class="actions"><span class="row-actions">
         <a class="btn btn-sm btn-ghost" href="<?= e(url('finance/receipt', ['id' => $p['id']])) ?>"><?= icon('print') ?><span>رسید</span></a>
         <?php if ($ok): ?>
-        <form method="post" action="<?= e(url('finance/payment-void', ['id' => $p['id']])) ?>" class="inline" data-confirm="رسید شماره <?= efa($p['id']) ?> (<?= e(money((int)$p['amount'])) ?>) باطل شود؟ مبلغ آن از حساب ورزشکار کسر می‌شود." data-confirm-ok="باطل کن">
-          <?= csrf_field() ?><input type="hidden" name="reason" value="ابطال توسط مدیر"><button type="submit" class="btn btn-sm btn-ghost">ابطال</button>
-        </form>
+        <?= dialog_link('<span>ابطال</span>', url('finance/void', ['type' => 'payment', 'id' => $p['id']]), 'tpl-void', url('finance/payment-void', ['id' => $p['id']]),
+            'ابطال رسید شماره ' . fa((string)$p['id']), money((int)$p['amount']) . ' از حساب ورزشکار کسر می‌شود؛ رسید با مهر «باطل شده» باقی می‌ماند.') ?>
         <?php endif; ?>
       </span></td>
     </tr>
@@ -137,3 +135,5 @@ $bal = $finance['balance'];
   </div>
   <?php endif; ?>
 </section>
+
+<template id="tpl-void"><?= partial('void_reason_form', ['inDialog' => true]) ?></template>

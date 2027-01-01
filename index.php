@@ -28,6 +28,7 @@ try {
 }
 
 define('APP_NAME', (string)($config['app']['name'] ?? 'باشگاه'));
+define('APP_SECRET', (string)($config['app']['key'] ?? ''));
 Auth::startSession(is_https());
 
 // Schema gate: after new files are uploaded over an older install, nothing runs against the
@@ -35,7 +36,7 @@ Auth::startSession(is_https());
 $schemaPending = Migrator::pending();
 
 // Once a day: close enrollments whose end date has passed (frees seats) and issue the tuition
-// charges that became due. Runs on the first signed-in request of the day.
+// charges that became due. Runs on the first signed-in (staff) request of the day.
 if (!$schemaPending && Auth::user() && ($_SESSION['_daily_on'] ?? '') !== today_sql()) {
     DB::run("UPDATE {enrollments} SET status = 'ended' WHERE status = 'active' AND end_date IS NOT NULL AND end_date < ?", [today_sql()]);
     if (setting('charges_generated_on') !== today_sql()) {
@@ -46,10 +47,23 @@ if (!$schemaPending && Auth::user() && ($_SESSION['_daily_on'] ?? '') !== today_
             error_log('charge generation failed: ' . $e->getMessage());
         }
     }
+    // v3: optional automatic debt reminders, on the first ADMIN request of the day (throttled per
+    // athlete, capped per run; see Sms::autoDebtReminders). Off unless switched on in SMS settings.
+    if (Auth::isAdmin() && setting('sms_on_debt_auto', '0') === '1' && setting('sms_auto_debt_on') !== today_sql()) {
+        try {
+            $r = Sms::autoDebtReminders();
+            if ($r['sent'] + $r['failed'] > 0) {
+                Activity::log('sms.auto_debt', 'یادآوری خودکار بدهی: ' . fa((string)$r['sent']) . ' ارسال، ' . fa((string)$r['failed']) . ' ناموفق', 'sms');
+            }
+        } catch (Throwable $e) {
+            error_log('auto debt sms failed: ' . $e->getMessage());
+        }
+    }
     $_SESSION['_daily_on'] = today_sql();
 }
 
-// route => [controller, method, access]   access: guest | any | admin
+// route => [controller, method, access]
+// access: guest | any (staff) | admin | pguest (portal sign-in) | athlete (portal, own data only)
 $routes = [
     'auth/login'        => ['AuthController', 'login', 'guest'],
     'auth/logout'       => ['AuthController', 'logout', 'any'],
@@ -70,6 +84,12 @@ $routes = [
     'classes/form'      => ['ClassesController', 'form', 'admin'],
     'classes/save'      => ['ClassesController', 'save', 'admin'],
     'classes/delete'    => ['ClassesController', 'delete', 'admin'],
+    'classes/apply-fee' => ['ClassesController', 'applyFee', 'admin'],
+
+    // v3: weekly schedule + session cancellations / holidays
+    'schedule'          => ['ScheduleController', 'index', 'any'],
+    'schedule/cancel'   => ['ScheduleController', 'cancel', 'admin'],
+    'schedule/restore'  => ['ScheduleController', 'restore', 'admin'],
 
     'athletes'          => ['AthletesController', 'index', 'any'],
     'athletes/show'     => ['AthletesController', 'show', 'any'],
@@ -79,10 +99,17 @@ $routes = [
     'athletes/photo'    => ['AthletesController', 'photo', 'any'],
     'athletes/sport'    => ['AthletesController', 'sportSave', 'admin'],
     'athletes/unsport'  => ['AthletesController', 'sportRemove', 'admin'],
+    'athletes/portal'   => ['AthletesController', 'portal', 'admin'],
+    'athletes/card'     => ['AthletesController', 'card', 'any'],
+    'checkin'           => ['AttendanceController', 'checkin', 'any'],
+    'search'            => ['SearchController', 'index', 'any'],
 
     'enrollments'       => ['EnrollmentsController', 'index', 'admin'],
     'enrollments/save'  => ['EnrollmentsController', 'save', 'admin'],
     'enrollments/end'   => ['EnrollmentsController', 'end', 'admin'],
+    'enrollments/edit'  => ['EnrollmentsController', 'edit', 'admin'],
+    'enrollments/update' => ['EnrollmentsController', 'update', 'admin'],
+    'enrollments/renew' => ['EnrollmentsController', 'renew', 'admin'],
 
     'attendance'        => ['AttendanceController', 'take', 'any'],
 
@@ -98,6 +125,7 @@ $routes = [
     'finance/charge-void'   => ['FinanceController', 'chargeVoid', 'admin'],
     'finance/payment'       => ['FinanceController', 'paymentSave', 'admin'],
     'finance/payment-void'  => ['FinanceController', 'paymentVoid', 'admin'],
+    'finance/void'          => ['FinanceController', 'voidForm', 'admin'],
     'finance/payments'      => ['FinanceController', 'payments', 'admin'],
     'finance/receipt'       => ['FinanceController', 'receipt', 'admin'],
     'reports'               => ['ReportsController', 'index', 'admin'],
@@ -110,13 +138,44 @@ $routes = [
     'settings'          => ['SettingsController', 'index', 'admin'],
     'settings/save'     => ['SettingsController', 'save', 'admin'],
 
+    // v3: SMS, backup & data, audit log (admin only)
+    'sms'               => ['SmsController', 'index', 'admin'],
+    'sms/settings'      => ['SmsController', 'settings', 'admin'],
+    'sms/test'          => ['SmsController', 'test', 'admin'],
+    'sms/debtors'       => ['SmsController', 'debtors', 'admin'],
+    'sms/log'           => ['SmsController', 'log', 'admin'],
+    'backup'            => ['BackupController', 'index', 'admin'],
+    'backup/download'   => ['BackupController', 'download', 'admin'],
+    'backup/restore'    => ['BackupController', 'restore', 'admin'],
+    'import'            => ['ImportController', 'index', 'admin'],
+    'import/preview'    => ['ImportController', 'preview', 'admin'],
+    'import/commit'     => ['ImportController', 'commit', 'admin'],
+    'import/template'   => ['ImportController', 'template', 'admin'],
+    'export/athletes'   => ['ImportController', 'exportAthletes', 'admin'],
+    'export/attendance' => ['ImportController', 'exportAttendance', 'admin'],
+    'audit'             => ['AuditController', 'index', 'admin'],
+    'audit/csv'         => ['AuditController', 'csv', 'admin'],
+
+    // v3: athlete self-service portal (separate session identity, see PortalAuth)
+    'portal/login'      => ['PortalController', 'login', 'pguest'],
+    'portal/activate'   => ['PortalController', 'activate', 'pguest'],
+    'portal/logout'     => ['PortalController', 'logout', 'athlete'],
+    'portal'            => ['PortalController', 'home', 'athlete'],
+    'portal/schedule'   => ['PortalController', 'schedule', 'athlete'],
+    'portal/attendance' => ['PortalController', 'attendance', 'athlete'],
+    'portal/progress'   => ['PortalController', 'progress', 'athlete'],
+    'portal/finance'    => ['PortalController', 'finance', 'athlete'],
+    'portal/receipt'    => ['PortalController', 'receipt', 'athlete'],
+    'portal/photo'      => ['PortalController', 'photo', 'athlete'],
+    'portal/password'   => ['PortalController', 'password', 'athlete'],
+
     'system/upgrade'    => ['SystemController', 'upgrade', 'admin'],
     'system/migrate'    => ['SystemController', 'migrate', 'admin'],
 ];
 
 $route = isset($_GET['r']) && is_string($_GET['r']) ? trim($_GET['r'], '/') : '';
 if ($route === '') {
-    $route = Auth::user() ? 'dashboard' : 'auth/login';
+    $route = Auth::user() ? 'dashboard' : (!$schemaPending && !empty($_SESSION['pid']) ? 'portal' : 'auth/login');
 }
 
 try {
@@ -129,7 +188,26 @@ try {
     if (is_post() && !csrf_valid()) {
         http_response_code(419);
         flash('error', t('flash.csrf'));
-        redirect(Auth::user() ? 'dashboard' : 'auth/login');
+        redirect(Auth::user() ? 'dashboard' : (strpos($route, 'portal') === 0 ? 'portal/login' : 'auth/login'));
+    }
+
+    if ($access === 'pguest' || $access === 'athlete') {
+        if ($schemaPending) {
+            http_response_code(503);
+            header('Retry-After: 600');
+            view('errors/error', ['code' => 503, 'title' => 'در حال به‌روزرسانی',
+                'message' => 'سامانه در حال به‌روزرسانی است. کمی بعد دوباره وارد شوید.'], 'layout/guest');
+            exit;
+        }
+        $athlete = PortalAuth::athlete();
+        if ($access === 'pguest' && $athlete) {
+            redirect('portal');
+        }
+        if ($access === 'athlete' && !$athlete) {
+            redirect('portal/login');
+        }
+        (new $ctrl())->$method();
+        exit;
     }
 
     $user = Auth::user();

@@ -21,5 +21,6 @@
     </div>
     <button type="submit" class="btn btn-primary btn-lg btn-block">ورود</button>
   </form>
+  <p class="auth-switch">ورزشکار هستید؟ <a href="<?= e(url('portal/login')) ?>">ورود به پنل ورزشکار</a></p>
   <p class="auth-foot">پس از ۵ تلاش ناموفق، ورود به مدت ۱۵ دقیقه بسته می‌شود · نسخه <?= efa(APP_VERSION) ?></p>
 </section>

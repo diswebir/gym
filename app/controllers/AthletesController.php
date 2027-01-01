@@ -121,8 +121,23 @@ final class AthletesController
         }
 
         $admin = Auth::isAdmin();
-        $tab = ($admin && get_str('tab', 10) === 'finance') ? 'finance' : 'overview';
-        $finance = $admin ? Ledger::statement($id) : null;
+        // v3 (ADR-008 amended): coaches see a READ-ONLY summary for their own athletes
+        // (canAccessAthlete above already proved the athlete is in one of their classes).
+        $canFinance = Auth::canSeeAthleteFinance($id);
+        $tab = ($canFinance && get_str('tab', 10) === 'finance') ? 'finance' : 'overview';
+        $finance = null;
+        if ($canFinance) {
+            $finance = Ledger::statement($id);
+            if (!$admin) {
+                // Strip everything a coach must not see: payments, receipts, settled/void charges.
+                $finance = [
+                    'balance' => $finance['balance'], 'overdue' => $finance['overdue'],
+                    'charges' => array_values(array_filter($finance['charges'], static fn($c) => in_array($c['state'], ['unpaid', 'partial', 'overdue'], true))),
+                    'readonly' => true,
+                ];
+            }
+        }
+        $portal = $admin ? DB::one('SELECT * FROM {athlete_accounts} WHERE athlete_id = ?', [$id]) : null;
         $activeEnrollments = array_values(array_filter($enrollments, static fn($x) => $x['status'] === 'active'));
 
         $metricNames = array_column(DB::all(
@@ -133,14 +148,15 @@ final class AthletesController
             'title' => $a['first_name'] . ' ' . $a['last_name'], 'nav' => 'athletes', 'a' => $a,
             'sports' => $sports, 'enrollments' => $enrollments, 'assessments' => $assessments,
             'timeline' => $timeline, 'series' => $series, 'attStats' => $attStats, 'admin' => $admin,
-            'tab' => $tab, 'finance' => $finance, 'activeEnrollments' => $activeEnrollments,
+            'tab' => $tab, 'finance' => $finance, 'activeEnrollments' => $activeEnrollments, 'canFinance' => $canFinance,
+            'portal' => $portal, 'portalInvite' => $_SESSION['_portal_invite'][$id] ?? null,
             'finErrors' => $tab === 'finance' ? ($_SESSION['_fin_errors'] ?? []) : [],
             'finOld' => $tab === 'finance' ? ($_SESSION['_fin_old'] ?? []) : [],
             'allSports' => DB::all('SELECT id, name FROM {sports} WHERE is_active = 1 ORDER BY name'),
             'metricNames' => $metricNames, 'errors' => $_SESSION['_progress_errors'] ?? [],
             'old' => $_SESSION['_progress_old'] ?? [],
         ]);
-        unset($_SESSION['_progress_errors'], $_SESSION['_progress_old']);
+        unset($_SESSION['_progress_errors'], $_SESSION['_progress_old'], $_SESSION['_portal_invite']);
         if ($tab === 'finance') {
             unset($_SESSION['_fin_errors'], $_SESSION['_fin_old']);
         }
@@ -224,6 +240,7 @@ final class AthletesController
         }
         if ($id) {
             DB::update('athletes', $data, $id);
+            Activity::log('athlete.update', 'پرونده «' . $data['first_name'] . ' ' . $data['last_name'] . '» ویرایش شد', 'athletes/show', $id);
             if (array_key_exists('photo', $data) && $existing['photo'] && $existing['photo'] !== $data['photo']) {
                 Upload::delete($existing['photo']);
             }
@@ -310,6 +327,76 @@ final class AthletesController
         DB::run('DELETE FROM {athlete_sports} WHERE athlete_id = ? AND sport_id = ?', [$id, (int)post_num('sport_id')]);
         flash('success', t('flash.deleted'));
         redirect('athletes/show', ['id' => $id]);
+    }
+
+    /** Admin: athlete portal access (enable / disable / set password / one-time invite code). */
+    public function portal(): void
+    {
+        require_post();
+        $id = get_int('id');
+        $a = DB::one('SELECT id, first_name, last_name, mobile, national_code FROM {athletes} WHERE id = ?', [$id]) ?? abort(404);
+        if (!$a['mobile'] && !$a['national_code']) {
+            flash('error', 'برای پنل ورزشکار، کد ملی یا موبایل لازم است.');
+            redirect('athletes/show', ['id' => $id]);
+        }
+        $do = post_str('do', 20);
+        $name = $a['first_name'] . ' ' . $a['last_name'];
+        switch ($do) {
+            case 'invite':
+            case 'invite_sms':
+                $inv = PortalAuth::newInvite($id);
+                if ($do === 'invite_sms') {
+                    $st = Sms::toAthlete($id, 'invite', ['code' => $inv['code'], 'date' => Jdate::fromSql($inv['expires']),
+                        'link' => (is_https() ? 'https://' : 'http://') . ($_SERVER['HTTP_HOST'] ?? '') . url('portal/activate')]);
+                    flash($st === 'failed' ? 'error' : 'success', $st === 'failed' ? 'ارسال پیامک ناموفق بود؛ کد را دستی به ورزشکار بدهید.' : 'کد فعال‌سازی با پیامک ارسال شد.');
+                } else {
+                    flash('success', 'کد فعال‌سازی ساخته شد.');
+                }
+                $_SESSION['_portal_invite'][$id] = $inv;
+                Activity::log('portal.invite', 'کد فعال‌سازی پنل برای ' . $name . ' ساخته شد', 'athletes/show', $id);
+                break;
+            case 'password':
+                $pw = is_string($_POST['password'] ?? null) ? $_POST['password'] : '';
+                $pw2 = is_string($_POST['password2'] ?? null) ? $_POST['password2'] : '';
+                if (!PortalAuth::strongEnough($pw) || $pw !== $pw2) {
+                    flash('error', $pw !== $pw2 ? t('v.password_match') : 'رمز باید حداقل ۸ کاراکتر و شامل عدد و حرف باشد.');
+                    redirect('athletes/show', ['id' => $id]);
+                }
+                PortalAuth::ensureAccount($id);
+                DB::run('UPDATE {athlete_accounts} SET password_hash = ?, is_enabled = 1, invite_hash = NULL, invite_expires = NULL, updated_at = ? WHERE athlete_id = ?',
+                    [password_hash($pw, PASSWORD_DEFAULT), now_sql(), $id]);
+                Activity::log('portal.password', 'رمز پنل ' . $name . ' توسط مدیر تعیین شد', 'athletes/show', $id);
+                flash('success', 'رمز پنل ورزشکار ذخیره و پنل فعال شد.');
+                break;
+            case 'disable':
+            case 'enable':
+                PortalAuth::ensureAccount($id);
+                DB::run('UPDATE {athlete_accounts} SET is_enabled = ?, updated_at = ? WHERE athlete_id = ?', [$do === 'enable' ? 1 : 0, now_sql(), $id]);
+                Activity::log('portal.' . $do, 'پنل ورزشکار ' . $name . ($do === 'enable' ? ' فعال شد' : ' غیرفعال شد'), 'athletes/show', $id);
+                flash('success', $do === 'enable' ? 'پنل ورزشکار فعال شد.' : 'دسترسی ورزشکار به پنل قطع شد.');
+                break;
+            default:
+                abort(404);
+        }
+        redirect('athletes/show', ['id' => $id]);
+    }
+
+    /** Printable athlete card with a QR code that opens attendance quick-check (staff only). */
+    public function card(): void
+    {
+        $id = get_int('id');
+        if (!Auth::canAccessAthlete($id)) {
+            abort(Auth::isAdmin() ? 404 : 403, t('flash.forbidden'));
+        }
+        $a = DB::one('SELECT * FROM {athletes} WHERE id = ?', [$id]) ?? abort(404);
+        $classes = DB::all(
+            "SELECT c.title, c.days_mask, c.start_time, s.name AS sport_name FROM {enrollments} e JOIN {classes} c ON c.id = e.class_id
+             JOIN {sports} s ON s.id = c.sport_id WHERE e.athlete_id = ? AND e.status = 'active' ORDER BY c.start_time",
+            [$id]
+        );
+        $link = (is_https() ? 'https://' : 'http://') . ($_SERVER['HTTP_HOST'] ?? 'localhost') . url('checkin', ['a' => $id, 'k' => Crypto::tag('checkin|' . $id)]);
+        view('athletes/card', ['title' => 'کارت ' . $a['first_name'] . ' ' . $a['last_name'], 'a' => $a, 'classes' => $classes,
+            'qr' => Qr::svg($link, 'کد QR حضور سریع ' . $a['first_name'] . ' ' . $a['last_name']), 'link' => $link], 'layout/print');
     }
 
     private function render(array $a, array $errors): void

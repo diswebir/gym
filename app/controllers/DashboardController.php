@@ -36,13 +36,14 @@ final class DashboardController
         $todayClasses = DB::all(
             "SELECT c.*, s.name AS sport_name, co.full_name AS coach_name,
                     (SELECT COUNT(*) FROM {enrollments} e WHERE e.class_id = c.id AND e.status = 'active') AS enrolled,
-                    (SELECT COUNT(*) FROM {attendance} a WHERE a.class_id = c.id AND a.session_date = :today) AS marked
+                    (SELECT COUNT(*) FROM {attendance} a WHERE a.class_id = c.id AND a.session_date = :today) AS marked,
+                    (SELECT sc.reason FROM {session_cancellations} sc WHERE sc.session_date = :today2 AND (sc.class_id = c.id OR sc.class_id IS NULL) ORDER BY sc.class_id IS NULL LIMIT 1) AS cancelled
              FROM {classes} c
              JOIN {sports} s ON s.id = c.sport_id
              LEFT JOIN {coaches} co ON co.id = c.coach_id
              WHERE c.is_active = 1 AND (c.days_mask & :bit) > 0" . $classScope . '
              ORDER BY c.start_time',
-            array_merge($params, ['today' => $today, 'bit' => $dayBit])
+            array_merge($params, ['today' => $today, 'today2' => $today, 'bit' => $dayBit])
         );
 
         $recent = DB::all(
@@ -85,7 +86,13 @@ final class DashboardController
             $finance['daily'] = Ledger::dailyIncome(30);
         }
 
+        if (!$admin && $coachId > 0) {
+            // v3: a coach sees who owes money among THEIR athletes (read-only, no club totals).
+            $finance = ['debtors' => Ledger::debtors(6, $coachId)];
+        }
+
         view('dashboard/index', [
+            'birthdays' => self::birthdays($admin ? 0 : $coachId, $admin),
             'attTrend' => $attTrend, 'attRate' => $attTotal ? (int)round($attPresent * 100 / $attTotal) : null,
             'finance' => $finance, 'activity' => $admin ? Activity::recent(7) : [],
             'title' => t('nav.dashboard'),
@@ -97,5 +104,46 @@ final class DashboardController
             'admin' => $admin,
             'noCoachLink' => !$admin && $coachId === 0,
         ]);
+    }
+
+    /**
+     * Active athletes whose (Jalali) birthday falls in the next 7 days, today first.
+     * Coaches only see their own athletes. @return array<int, array> with 'days' (0 = today) and 'age'
+     */
+    public static function birthdays(int $coachId, bool $admin, int $days = 7): array
+    {
+        if (!$admin && $coachId <= 0) {
+            return [];
+        }
+        $scope = $admin ? '' : " AND a.id IN (SELECT e.athlete_id FROM {enrollments} e JOIN {classes} c ON c.id = e.class_id WHERE e.status = 'active' AND c.coach_id = :coach)";
+        $rows = DB::all(
+            'SELECT a.id, a.first_name, a.last_name, a.birth_date, a.photo, a.mobile FROM {athletes} a
+             WHERE a.is_active = 1 AND a.birth_date IS NOT NULL' . $scope . ' LIMIT 5000',
+            $admin ? [] : ['coach' => $coachId]
+        );
+        $upcoming = [];
+        for ($i = 0; $i < $days; $i++) {
+            $d = date('Y-m-d', strtotime("+$i days"));
+            [$jy, $jm, $jd] = Jdate::parts($d);
+            $upcoming[sprintf('%02d-%02d', $jm, $jd)] = [$i, $d, $jy];
+            // Esfand 30 birthdays are celebrated on Esfand 29 in common years.
+            if ($jm === 12 && $jd === 29 && !Jdate::isLeap($jy)) {
+                $upcoming['12-30'] = [$i, $d, $jy];
+            }
+        }
+        $out = [];
+        foreach ($rows as $r) {
+            [$by, $bm, $bd] = Jdate::parts($r['birth_date']);
+            $k = sprintf('%02d-%02d', $bm, $bd);
+            if (isset($upcoming[$k])) {
+                [$i, $d, $jy] = $upcoming[$k];
+                $r['days'] = $i;
+                $r['on'] = $d;
+                $r['age'] = $jy - $by;
+                $out[] = $r;
+            }
+        }
+        usort($out, static fn($x, $y) => [$x['days'], $x['last_name']] <=> [$y['days'], $y['last_name']]);
+        return array_slice($out, 0, 12);
     }
 }

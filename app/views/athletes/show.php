@@ -19,7 +19,7 @@ $bal = $finance['balance'] ?? 0;
       <span class="badge <?= (int)$a['is_active'] ? 'badge-active' : 'badge-off' ?>"><?= e(t((int)$a['is_active'] ? 'status.active' : 'status.inactive')) ?></span>
       <?php if ($a['gender']): ?><span class="badge"><?= e(t('gender.' . $a['gender'])) ?></span><?php endif; ?>
       <?php if ($age !== null): ?><span class="badge num"><?= efa($age) ?> ساله</span><?php endif; ?>
-      <?php if ($admin): ?>
+      <?php if ($canFinance): ?>
         <a href="<?= e(url('athletes/show', ['id' => $a['id'], 'tab' => 'finance'])) ?>" class="balance-pill <?= $bal > 0 ? 'is-debt' : ($bal < 0 ? 'is-credit' : 'is-clear') ?>">
           <?= icon('wallet', 'icon') ?><span class="num"><?= $bal > 0 ? 'بدهکار ' . e(money($bal)) : ($bal < 0 ? 'بستانکار ' . e(money(-$bal)) : 'تسویه') ?></span>
         </a>
@@ -38,6 +38,7 @@ $bal = $finance['balance'] ?? 0;
     <a class="btn" href="<?= e(url('athletes/form', ['id' => $a['id']])) ?>"><?= icon('edit') ?><span>ویرایش</span></a>
     <a class="btn" href="<?= e(url('enrollments', ['athlete' => $a['id']])) ?>"><?= icon('enrollments') ?><span>ثبت‌نام کلاس</span></a>
     <?php endif; ?>
+    <a class="btn" href="<?= e(url('athletes/card', ['id' => $a['id']])) ?>"><?= icon('card') ?><span>کارت ورزشکار</span></a>
     <?php if ($admin): ?>
     <a class="btn btn-primary" href="<?= e(url('athletes/show', ['id' => $a['id'], 'tab' => 'finance'])) ?>#pay"><?= icon('wallet') ?><span>ثبت پرداخت</span></a>
     <?php else: ?>
@@ -47,7 +48,7 @@ $bal = $finance['balance'] ?? 0;
 </section>
 <?php if ($a['notes']): ?><p class="note-box"><strong>یادداشت:</strong> <?= nl2br(e($a['notes'])) ?></p><?php endif; ?>
 
-<?php if ($admin): ?>
+<?php if ($canFinance): ?>
 <nav class="tabs" aria-label="بخش‌های پرونده">
   <a class="tab" href="<?= e(url('athletes/show', ['id' => $a['id']])) ?>"<?= $tab === 'overview' ? ' aria-current="page"' : '' ?>><?= icon('athletes') ?>نمای کلی</a>
   <a class="tab" href="<?= e(url('athletes/show', ['id' => $a['id'], 'tab' => 'finance'])) ?>"<?= $tab === 'finance' ? ' aria-current="page"' : '' ?>><?= icon('wallet') ?>مالی<?php if ($finance['overdue'] > 0): ?><span class="badge badge-overdue">معوق</span><?php endif; ?></a>
@@ -55,7 +56,7 @@ $bal = $finance['balance'] ?? 0;
 <?php endif; ?>
 
 <?php if ($tab === 'finance'): ?>
-<?php require __DIR__ . '/finance.php'; ?>
+<?php require __DIR__ . ($admin ? '/finance.php' : '/finance_readonly.php'); ?>
 <?php else: ?>
 <section class="stat-grid stat-grid-compact" aria-label="خلاصه">
   <div class="stat"><span class="stat-num"><?= $attPct === null ? '—' : efa($attPct) . '٪' ?></span><span class="stat-label">نرخ حضور (<?= efa($attPresent) ?> از <?= efa($attTotal) ?> جلسه)</span></div>
@@ -112,18 +113,15 @@ $bal = $finance['balance'] ?? 0;
           <small class="muted block num"><?= e(jdate_fa($en['start_date'])) ?> تا <?= $en['end_date'] ? e(jdate_fa($en['end_date'])) : 'نامحدود' ?></small>
         </span>
         <span class="badge badge-<?= e($en['status']) ?>"><?= e(t('enr.' . $en['status'])) ?></span>
-        <?php if ($admin && $en['status'] === 'active'): ?>
-        <form method="post" action="<?= e(url('enrollments/end', ['id' => $en['id']])) ?>" class="inline" data-confirm="ثبت‌نام پایان یابد؟">
-          <?= csrf_field() ?><input type="hidden" name="back" value="athlete"><input type="hidden" name="status" value="ended">
-          <button class="btn btn-sm btn-ghost" type="submit">پایان</button>
-        </form>
-        <?php endif; ?>
+        <?php if ($admin): ?><?= partial('enrollment_actions', ['en' => $en + ['first_name' => $a['first_name'], 'last_name' => $a['last_name']], 'back' => 'athlete']) ?><?php endif; ?>
       </li>
       <?php endforeach; ?>
     </ul>
     <?php endif; ?>
   </section>
 </div>
+
+<?php if ($admin): ?><?= partial('athlete_portal_panel', ['a' => $a, 'portal' => $portal, 'portalInvite' => $portalInvite]) ?><?php endif; ?>
 
 <section class="panel" id="progress" aria-labelledby="progress-h">
   <header class="panel-head"><h2 id="progress-h">روند پیشرفت</h2></header>
@@ -200,3 +198,5 @@ $bal = $finance['balance'] ?? 0;
   <?php endif; ?>
 </section>
 <?php endif; ?>
+
+<?php if ($admin): ?><template id="tpl-enr-end"><?= partial('enrollment_end_form', ['inDialog' => true, 'back' => 'athlete']) ?></template><?php endif; ?>

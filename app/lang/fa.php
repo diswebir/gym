@@ -16,6 +16,10 @@ return [
     'nav.users'       => 'مدیران سامانه',
     'nav.settings'    => 'تنظیمات',
     'nav.logout'      => 'خروج',
+    'nav.schedule'    => 'برنامه هفتگی',
+    'nav.sms'         => 'پیامک',
+    'nav.backup'      => 'پشتیبان و داده',
+    'nav.audit'       => 'گزارش فعالیت‌ها',
 
     // Roles
     'role.admin' => 'مدیر',

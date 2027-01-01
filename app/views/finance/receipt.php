@@ -1,7 +1,11 @@
 <?php $void = $p['status'] !== 'ok'; ?>
 <div class="receipt-actions">
   <button type="button" class="btn btn-primary" data-print><?= icon('print') ?><span>چاپ رسید</span></button>
+  <?php if (!empty($portal)): ?>
+  <a class="btn" href="<?= e(url('portal/finance')) ?>">بازگشت به شهریه و پرداخت‌ها</a>
+  <?php else: ?>
   <a class="btn" href="<?= e(url('athletes/show', ['id' => $p['athlete_id'], 'tab' => 'finance'])) ?>">بازگشت به پرونده مالی</a>
+  <?php endif; ?>
 </div>
 <article class="receipt" aria-labelledby="rc-title">
   <header class="receipt-head">

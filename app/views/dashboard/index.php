@@ -1,12 +1,15 @@
 <?php
 $now = date('H:i:s');
 $marked = 0;
+$nOff = 0;
 foreach ($todayClasses as $c) {
-    if ((int)$c['marked'] > 0) {
+    if ($c['cancelled'] !== null) {
+        $nOff++;
+    } elseif ((int)$c['marked'] > 0) {
         $marked++;
     }
 }
-$nToday = count($todayClasses);
+$nToday = count($todayClasses) - $nOff;
 $attMax = 0;
 foreach ($attTrend as $t) {
     $attMax = max($attMax, $t[2]);
@@ -30,7 +33,7 @@ foreach ($attTrend as [$d, $pr, $tot]) {
   <div>
     <p class="band-eyebrow" id="band-h">برنامه امروز</p>
     <p class="band-date"><?= e(t('day.' . $todayIdx)) ?></p>
-    <p class="band-meta num"><?= e(jdate_long(today_sql())) ?> · <?= $nToday ? efa($nToday) . ' کلاس' : 'بدون کلاس' ?></p>
+    <p class="band-meta num"><?= e(jdate_long(today_sql())) ?> · <?= $nToday ? efa($nToday) . ' کلاس' : 'بدون کلاس' ?><?= $nOff ? ' · ' . efa($nOff) . ' تعطیل' : '' ?></p>
     <?php if ($nToday): ?>
     <div class="band-progress">
       <?= pbar($marked * 100 / $nToday, 'lime', 'حضور ثبت‌شده برای ' . fa((string)$marked) . ' از ' . fa((string)$nToday) . ' کلاس') ?>
@@ -39,21 +42,24 @@ foreach ($attTrend as [$d, $pr, $tot]) {
     <?php endif; ?>
   </div>
   <?php if (!$todayClasses): ?>
-  <div class="band-empty"><p>امروز کلاسی برنامه‌ریزی نشده است.<br><a class="link" href="<?= e(url('classes')) ?>">مشاهده برنامه هفتگی</a></p></div>
+  <div class="band-empty"><p>امروز کلاسی برنامه‌ریزی نشده است.<br><a class="link" href="<?= e(url('schedule')) ?>">مشاهده برنامه هفتگی</a></p></div>
   <?php else: ?>
   <ol class="band-classes" aria-label="کلاس‌های امروز به ترتیب ساعت">
     <?php foreach ($todayClasses as $c):
       $isNow = $now >= $c['start_time'] && $now < $c['end_time'];
       $isDone = $now >= $c['end_time'];
-      $done = (int)$c['marked'] > 0; ?>
-    <li class="band-class<?= $isNow ? ' is-now' : '' ?><?= $isDone && $done ? ' is-done' : '' ?>">
+      $done = (int)$c['marked'] > 0;
+      $off = $c['cancelled'] !== null; ?>
+    <li class="band-class<?= $isNow && !$off ? ' is-now' : '' ?><?= ($isDone && $done) || $off ? ' is-done' : '' ?><?= $off ? ' is-off' : '' ?>">
       <p class="band-class-time num"><?= e(time_fa($c['start_time'])) ?> <small>تا <?= e(time_fa($c['end_time'])) ?></small></p>
-      <?php if ($isNow): ?><span class="band-now">در حال برگزاری</span><?php endif; ?>
+      <?php if ($off): ?><span class="band-off">تعطیل: <?= e($c['cancelled']) ?></span><?php elseif ($isNow): ?><span class="band-now">در حال برگزاری</span><?php endif; ?>
       <a class="title" href="<?= e(url('classes/show', ['id' => $c['id']])) ?>"><?= e($c['title']) ?></a>
       <p><?= e($c['sport_name']) ?><?= $c['coach_name'] ? ' · ' . e($c['coach_name']) : '' ?> · <span class="num"><?= efa($c['enrolled']) ?>/<?= efa($c['capacity']) ?></span></p>
+      <?php if (!$off): ?>
       <a class="btn btn-sm<?= $done ? '' : ' btn-accent' ?>" href="<?= e(url('attendance', ['class' => $c['id']])) ?>">
         <?= $done ? icon('check') . '<span>ثبت شد (' . efa($c['marked']) . ')</span>' : icon('attendance') . '<span>ثبت حضور</span>' ?>
       </a>
+      <?php endif; ?>
     </li>
     <?php endforeach; ?>
   </ol>
@@ -134,6 +140,30 @@ foreach ($attTrend as [$d, $pr, $tot]) {
     <?php endif; ?>
   </section>
   <?php else: ?>
+  <section class="panel" aria-labelledby="mydebt-h">
+    <header class="panel-head">
+      <h2 id="mydebt-h">بدهی شاگردان من <span class="panel-sub">فقط مشاهده؛ پرداخت را مدیر ثبت می‌کند</span></h2>
+    </header>
+    <?php if (empty($finance['debtors'])): ?>
+      <div class="empty-inline"><?= icon('check') ?><span>هیچ‌کدام از شاگردان شما بدهی باز ندارند.</span></div>
+    <?php else: ?>
+    <div>
+      <?php foreach ($finance['debtors'] as $d): ?>
+      <div class="debtor">
+        <span class="avatar avatar-sm" aria-hidden="true"><?= e(initials($d['first_name'])) ?></span>
+        <span class="grow"><a class="name" href="<?= e(url('athletes/show', ['id' => $d['id'], 'tab' => 'finance'])) ?>"><?= e($d['first_name'] . ' ' . $d['last_name']) ?></a>
+          <?php if ($d['overdue'] > 0): ?><small class="muted block num">معوق: <?= e(money($d['overdue'])) ?></small><?php endif; ?></span>
+        <span class="amount num"><?= e(amount_fa($d['balance'])) ?><?php if ($d['overdue'] > 0): ?><small>از <?= e(jdate_fa($d['oldest_due'])) ?></small><?php endif; ?></span>
+      </div>
+      <?php endforeach; ?>
+    </div>
+    <?php endif; ?>
+  </section>
+  <?php endif; ?>
+</div>
+
+<?php if (!$admin): ?>
+<div class="grid-2">
   <section class="panel" aria-labelledby="recent-h">
     <header class="panel-head"><h2 id="recent-h">آخرین ثبت‌نام‌ها</h2></header>
     <?php if (!$recent): ?><div class="empty-inline"><?= icon('enrollments') ?><span>هنوز ثبت‌نامی در کلاس‌های شما نیست.</span></div><?php else: ?>
@@ -146,8 +176,9 @@ foreach ($attTrend as [$d, $pr, $tot]) {
     </ul>
     <?php endif; ?>
   </section>
-  <?php endif; ?>
+  <?= partial('birthdays', ['birthdays' => $birthdays]) ?>
 </div>
+<?php endif; ?>
 
 <?php if ($admin): ?>
 <div class="grid-2">
@@ -170,6 +201,8 @@ foreach ($attTrend as [$d, $pr, $tot]) {
     <?php endif; ?>
   </section>
 
+  <div class="stack">
+  <?= partial('birthdays', ['birthdays' => $birthdays]) ?>
   <section class="panel" aria-labelledby="recent-h">
     <header class="panel-head">
       <h2 id="recent-h">آخرین ثبت‌نام‌ها</h2>
@@ -192,6 +225,7 @@ foreach ($attTrend as [$d, $pr, $tot]) {
     </ul>
     <?php endif; ?>
   </section>
+  </div>
 </div>
 <?php endif; ?>
 

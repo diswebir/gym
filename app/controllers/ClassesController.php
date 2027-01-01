@@ -61,7 +61,16 @@ final class ClassesController
                 [$id]
             );
         }
+        $feeImpact = null;
+        if (Auth::isAdmin() && get_int('feechanged') && $class['fee'] !== null) {
+            $feeImpact = Ledger::adjustable(null, $id);
+        }
+        $cancellations = DB::all(
+            'SELECT * FROM {session_cancellations} WHERE (class_id = ? OR class_id IS NULL) AND session_date >= ? ORDER BY session_date LIMIT 8',
+            [$id, date('Y-m-d', strtotime('-14 days'))]
+        );
         view('classes/show', [
+            'feeImpact' => $feeImpact, 'cancellations' => $cancellations,
             'title' => $class['title'], 'nav' => 'classes', 'class' => $class, 'roster' => $roster,
             'sessions' => $sessions, 'activeCount' => $active, 'candidates' => $candidates, 'admin' => Auth::isAdmin(),
         ]);
@@ -158,14 +167,36 @@ final class ClassesController
         $data['start_time'] .= ':00';
         $data['end_time'] .= ':00';
         if ($id) {
+            $before = DB::one('SELECT fee, fee_period FROM {classes} WHERE id = ?', [$id]);
             DB::update('classes', $data, $id);
+            Activity::log('class.update', 'کلاس «' . $data['title'] . '» ویرایش شد', 'classes/show', $id);
             flash('success', t('flash.saved'));
+            $feeChanged = $before && $data['fee'] !== null && (int)$before['fee'] !== (int)$data['fee'] && $before['fee_period'] === $data['fee_period'];
+            if ($feeChanged) {
+                Activity::log('class.fee', 'شهریه کلاس «' . $data['title'] . '» از ' . money((int)$before['fee']) . ' به ' . money((int)$data['fee']) . ' تغییر کرد', 'classes/show', $id);
+                redirect('classes/show', ['id' => $id, 'feechanged' => 1]);
+            }
         } else {
             $data['created_at'] = now_sql();
             $id = DB::insert('classes', $data);
             Activity::log('class.create', 'کلاس «' . $data['title'] . '» ساخته شد', 'classes/show', $id);
             flash('success', t('flash.created'));
         }
+        redirect('classes/show', ['id' => $id]);
+    }
+
+    /** Apply the class's current fee to its unpaid charges of the current and upcoming periods. */
+    public function applyFee(): void
+    {
+        require_post();
+        $id = get_int('id');
+        $class = DB::one('SELECT id, title, fee FROM {classes} WHERE id = ?', [$id]) ?? abort(404);
+        if ($class['fee'] === null) {
+            redirect('classes/show', ['id' => $id]);
+        }
+        $n = DB::transaction(static fn() => Ledger::reprice(Ledger::adjustable(null, $id), (int)$class['fee'], null));
+        Activity::log('class.fee_apply', 'شهریه جدید کلاس «' . $class['title'] . '» روی ' . fa((string)$n) . ' صورتحساب پرداخت‌نشده اعمال شد', 'classes/show', $id);
+        flash('success', $n ? fa((string)$n) . ' صورتحساب با شهریه جدید به‌روز شد.' : 'صورتحسابی برای به‌روزرسانی نبود.');
         redirect('classes/show', ['id' => $id]);
     }
 

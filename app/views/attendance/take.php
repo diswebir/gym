@@ -21,7 +21,13 @@
   <?php if (!$isClassDay): ?><span class="badge badge-warn">این روز جزو برنامه کلاس نیست</span><?php endif; ?>
 </p>
 
-<?php if (!$roster): ?>
+<?php if ($cancelled !== null): ?>
+<section class="callout callout-warn" role="status">
+  <span class="callout-icon" aria-hidden="true"><?= icon('off') ?></span>
+  <div class="grow"><h2>این جلسه تعطیل است</h2><p><?= e($cancelled) ?> — حضور و غیاب ثبت نمی‌شود و شهریه جلسه‌ای هم صادر نمی‌شود.</p></div>
+  <a class="btn" href="<?= e(url('schedule')) ?>">برنامه هفتگی</a>
+</section>
+<?php elseif (!$roster): ?>
 <div class="empty-state"><h2>در این تاریخ ورزشکاری در کلاس ثبت‌نام نداشته است</h2></div>
 <?php else: ?>
 <form method="post" action="<?= e(url('attendance', ['class' => $class['id']])) ?>" class="panel" novalidate>

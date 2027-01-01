@@ -54,6 +54,12 @@ $hasIncome = array_sum(array_map(static fn($x) => $x[1], $daily)) > 0;
     <?php if (!$debtors): ?>
       <div class="empty-state"><span class="empty-icon"><?= icon('check') ?></span><h2>بدهکاری وجود ندارد</h2><p>همه حساب‌ها تسویه است. شهریه‌های جدید در سررسید خودکار صادر می‌شوند.</p></div>
     <?php else: ?>
+    <form method="post" action="<?= e(url('sms/debtors')) ?>" id="debt-sms" class="bulk-bar" data-confirm="یادآوری بدهی برای ورزشکاران انتخاب‌شده پیامک شود؟" data-confirm-ok="ارسال پیامک">
+      <?= csrf_field() ?>
+      <label class="check small"><input type="checkbox" data-check-all="debt-sms"> انتخاب همه</label>
+      <span class="muted small">افرادی که در <?= efa((int)setting('sms_debt_interval_days', '7')) ?> روز اخیر یادآوری گرفته‌اند خودکار رد می‌شوند.</span>
+      <button type="submit" class="btn btn-sm btn-primary"><?= icon('sms') ?><span>یادآوری پیامکی به انتخاب‌شده‌ها</span></button>
+    </form>
     <div class="table-wrap">
     <table class="table responsive">
       <caption class="sr-only">فهرست بدهکاران</caption>
@@ -61,7 +67,7 @@ $hasIncome = array_sum(array_map(static fn($x) => $x[1], $daily)) > 0;
       <tbody>
       <?php foreach ($debtors as $d): ?>
       <tr>
-        <td class="primary"><a class="cell-person" href="<?= e(url('athletes/show', ['id' => $d['id'], 'tab' => 'finance'])) ?>"><span class="avatar avatar-sm" aria-hidden="true"><?= e(initials($d['first_name'])) ?></span><span><strong><?= e($d['first_name'] . ' ' . $d['last_name']) ?></strong><?php if ($d['mobile']): ?><span class="cell-sub num" dir="ltr"><?= efa($d['mobile']) ?></span><?php endif; ?></span></a></td>
+        <td class="primary"><span class="pick"><input type="checkbox" name="ids[]" value="<?= (int)$d['id'] ?>" form="debt-sms" aria-label="انتخاب <?= e($d['first_name'] . ' ' . $d['last_name']) ?>"<?= $d['mobile'] ? ($d['overdue'] > 0 ? ' checked' : '') : ' disabled title="موبایل ثبت نشده"' ?>></span><a class="cell-person" href="<?= e(url('athletes/show', ['id' => $d['id'], 'tab' => 'finance'])) ?>"><span class="avatar avatar-sm" aria-hidden="true"><?= e(initials($d['first_name'])) ?></span><span><strong><?= e($d['first_name'] . ' ' . $d['last_name']) ?></strong><?php if ($d['mobile']): ?><span class="cell-sub num" dir="ltr"><?= efa($d['mobile']) ?></span><?php endif; ?></span></a></td>
         <td class="amount" data-label="مانده"><?= e(amount_fa($d['balance'])) ?></td>
         <td class="amount<?= $d['overdue'] > 0 ? ' text-danger' : '' ?>" data-label="معوق"><?= $d['overdue'] > 0 ? e(amount_fa($d['overdue'])) : '—' ?></td>
         <td class="num" data-label="سررسید"><?= $d['oldest_due'] ? e(jdate_fa($d['oldest_due'])) : '—' ?></td>

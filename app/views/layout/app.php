@@ -20,11 +20,13 @@ $groups = [
     'روزانه' => [
         ['dashboard', 'dashboard', 'nav.dashboard', true],
         ['classes', 'classes', 'nav.classes', true],
+        ['schedule', 'schedule', 'nav.schedule', true],
         ['athletes', 'athletes', 'nav.athletes', true],
     ],
     'مالی' => [
         ['finance', 'finance', 'nav.finance', $isAdmin],
         ['reports', 'reports', 'nav.reports', $isAdmin],
+        ['sms', 'sms', 'nav.sms', $isAdmin],
     ],
     'مدیریت باشگاه' => [
         ['enrollments', 'enrollments', 'nav.enrollments', $isAdmin],
@@ -32,6 +34,10 @@ $groups = [
         ['coaches', 'coaches', 'nav.coaches', $isAdmin],
         ['users', 'users', 'nav.users', $isAdmin],
         ['settings', 'settings', 'nav.settings', $isAdmin],
+    ],
+    'داده و امنیت' => [
+        ['backup', 'backup', 'nav.backup', $isAdmin],
+        ['audit', 'audit', 'nav.audit', $isAdmin],
     ],
 ];
 $bottom = $isAdmin
@@ -110,12 +116,14 @@ $icons = ['success' => 'check', 'error' => 'alert', 'info' => 'info'];
         <h1 class="page-title"><?= e($title ?? '') ?></h1>
       </div>
       <div class="topbar-tools">
-        <form method="get" action="<?= e(url('')) ?>" class="quick-search" role="search">
-          <input type="hidden" name="r" value="athletes">
+        <form method="get" action="<?= e(url('')) ?>" class="quick-search" role="search" data-live-search="<?= e(url('search', ['format' => 'json'])) ?>">
+          <input type="hidden" name="r" value="search">
           <?= icon('search') ?>
-          <label class="sr-only" for="qs">جستجوی ورزشکار</label>
-          <input id="qs" name="q" type="search" placeholder="جستجوی ورزشکار…" autocomplete="off">
+          <label class="sr-only" for="qs">جستجو در ورزشکاران، کلاس‌ها<?= $isAdmin ? ' و مربیان' : '' ?></label>
+          <input id="qs" name="q" type="search" placeholder="جستجو: نام، کد ملی، موبایل، کلاس…" autocomplete="off" role="combobox" aria-expanded="false" aria-controls="qs-list" aria-autocomplete="list" value="<?= e(($nav ?? '') === 'search' ? ($q ?? '') : '') ?>">
+          <ul id="qs-list" class="qs-list" role="listbox" hidden></ul>
         </form>
+        <a class="icon-btn search-btn" href="<?= e(url('search')) ?>" aria-label="جستجو"><?= icon('search') ?></a>
         <p class="today"><strong><?= e($weekday) ?></strong><?= e(fa($todayJ)) ?></p>
       </div>
     </header>
@@ -154,6 +162,14 @@ $icons = ['success' => 'check', 'error' => 'alert', 'info' => 'info'];
       <button type="submit" value="ok" class="btn btn-danger" data-dialog-ok>تأیید</button>
     </div>
   </form>
+</dialog>
+
+<dialog class="dialog dialog-wide" id="form-dialog" aria-labelledby="form-dialog-title">
+  <div class="dialog-head">
+    <div><h2 id="form-dialog-title"></h2><p id="form-dialog-text" hidden></p></div>
+    <button type="button" class="icon-btn" data-dialog-close aria-label="بستن"><?= icon('x') ?></button>
+  </div>
+  <div data-dialog-slot></div>
 </dialog>
 </body>
 </html>
