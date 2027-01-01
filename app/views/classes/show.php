@@ -25,16 +25,16 @@
       <p class="empty">هنوز کسی در این کلاس ثبت‌نام نکرده است.</p>
     <?php else: ?>
     <div class="table-wrap">
-    <table class="table">
+    <table class="table responsive">
       <thead><tr><th scope="col">نام</th><th scope="col">از تاریخ</th><th scope="col">تا تاریخ</th><th scope="col">حضور</th><th scope="col">وضعیت</th><?php if ($admin): ?><th scope="col"><span class="sr-only">عملیات</span></th><?php endif; ?></tr></thead>
       <tbody>
       <?php foreach ($roster as $r): ?>
       <tr<?= $r['status'] === 'active' ? '' : ' class="is-muted"' ?>>
-        <td><a href="<?= e(url('athletes/show', ['id' => $r['athlete_id']])) ?>"><?= e($r['first_name'] . ' ' . $r['last_name']) ?></a></td>
-        <td class="num"><?= e(jdate_fa($r['start_date'])) ?></td>
-        <td class="num"><?= e(jdate_fa($r['end_date'])) ?></td>
-        <td class="num"><?= efa($r['attended']) ?> جلسه</td>
-        <td><span class="badge badge-<?= e($r['status']) ?>"><?= e(t('enr.' . $r['status'])) ?></span></td>
+        <td class="primary"><a href="<?= e(url('athletes/show', ['id' => $r['athlete_id']])) ?>"><?= e($r['first_name'] . ' ' . $r['last_name']) ?></a></td>
+        <td class="num" data-label="از تاریخ"><?= e(jdate_fa($r['start_date'])) ?></td>
+        <td class="num" data-label="تا تاریخ"><?= e(jdate_fa($r['end_date'])) ?></td>
+        <td class="num" data-label="حضور"><?= efa($r['attended']) ?> جلسه</td>
+        <td class="pin" data-label="وضعیت"><span class="badge badge-<?= e($r['status']) ?>"><?= e(t('enr.' . $r['status'])) ?></span></td>
         <?php if ($admin): ?>
         <td class="actions">
           <?php if ($r['status'] === 'active'): ?>
@@ -77,6 +77,9 @@
           <div class="field"><label for="start_j">از تاریخ</label><?= jdate_input('start_j', Jdate::today(), [], true) ?></div>
           <div class="field"><label for="end_j">تا تاریخ (اختیاری)</label><?= jdate_input('end_j', '') ?></div>
         </div>
+        <?php if ($class['fee'] !== null): ?>
+        <div class="field"><label for="discount_pct">تخفیف شهریه (درصد)</label><input id="discount_pct" name="discount_pct" type="text" inputmode="numeric" dir="ltr" maxlength="3" placeholder="۰"></div>
+        <?php endif; ?>
         <button type="submit" class="btn btn-primary"><?= icon('plus') ?><span>ثبت‌نام</span></button>
       </form>
       <?php endif; ?>

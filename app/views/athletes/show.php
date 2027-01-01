@@ -5,6 +5,8 @@ $attPresent = (int)($attStats['present'] ?? 0);
 $attPct = $attTotal ? (int)round($attPresent * 100 / $attTotal) : null;
 $activeEnr = array_filter($enrollments, static fn($x) => $x['status'] === 'active');
 $o = static fn(string $k, $d = '') => $old[$k] ?? $d;
+$crumbs = [[t('nav.athletes'), url('athletes')]];
+$bal = $finance['balance'] ?? 0;
 ?>
 <section class="profile-head">
   <?php if ($a['photo']): ?>
@@ -17,6 +19,11 @@ $o = static fn(string $k, $d = '') => $old[$k] ?? $d;
       <span class="badge <?= (int)$a['is_active'] ? 'badge-active' : 'badge-off' ?>"><?= e(t((int)$a['is_active'] ? 'status.active' : 'status.inactive')) ?></span>
       <?php if ($a['gender']): ?><span class="badge"><?= e(t('gender.' . $a['gender'])) ?></span><?php endif; ?>
       <?php if ($age !== null): ?><span class="badge num"><?= efa($age) ?> ساله</span><?php endif; ?>
+      <?php if ($admin): ?>
+        <a href="<?= e(url('athletes/show', ['id' => $a['id'], 'tab' => 'finance'])) ?>" class="balance-pill <?= $bal > 0 ? 'is-debt' : ($bal < 0 ? 'is-credit' : 'is-clear') ?>">
+          <?= icon('wallet', 'icon') ?><span class="num"><?= $bal > 0 ? 'بدهکار ' . e(money($bal)) : ($bal < 0 ? 'بستانکار ' . e(money(-$bal)) : 'تسویه') ?></span>
+        </a>
+      <?php endif; ?>
     </p>
     <dl class="facts">
       <?php if ($a['national_code']): ?><div><dt>کد ملی</dt><dd class="num" dir="ltr"><?= efa($a['national_code']) ?></dd></div><?php endif; ?>
@@ -31,11 +38,25 @@ $o = static fn(string $k, $d = '') => $old[$k] ?? $d;
     <a class="btn" href="<?= e(url('athletes/form', ['id' => $a['id']])) ?>"><?= icon('edit') ?><span>ویرایش</span></a>
     <a class="btn" href="<?= e(url('enrollments', ['athlete' => $a['id']])) ?>"><?= icon('enrollments') ?><span>ثبت‌نام کلاس</span></a>
     <?php endif; ?>
+    <?php if ($admin): ?>
+    <a class="btn btn-primary" href="<?= e(url('athletes/show', ['id' => $a['id'], 'tab' => 'finance'])) ?>#pay"><?= icon('wallet') ?><span>ثبت پرداخت</span></a>
+    <?php else: ?>
     <a class="btn btn-primary" href="#progress-form"><?= icon('chart') ?><span>ثبت ارزیابی</span></a>
+    <?php endif; ?>
   </div>
 </section>
 <?php if ($a['notes']): ?><p class="note-box"><strong>یادداشت:</strong> <?= nl2br(e($a['notes'])) ?></p><?php endif; ?>
 
+<?php if ($admin): ?>
+<nav class="tabs" aria-label="بخش‌های پرونده">
+  <a class="tab" href="<?= e(url('athletes/show', ['id' => $a['id']])) ?>"<?= $tab === 'overview' ? ' aria-current="page"' : '' ?>><?= icon('athletes') ?>نمای کلی</a>
+  <a class="tab" href="<?= e(url('athletes/show', ['id' => $a['id'], 'tab' => 'finance'])) ?>"<?= $tab === 'finance' ? ' aria-current="page"' : '' ?>><?= icon('wallet') ?>مالی<?php if ($finance['overdue'] > 0): ?><span class="badge badge-overdue">معوق</span><?php endif; ?></a>
+</nav>
+<?php endif; ?>
+
+<?php if ($tab === 'finance'): ?>
+<?php require __DIR__ . '/finance.php'; ?>
+<?php else: ?>
 <section class="stat-grid stat-grid-compact" aria-label="خلاصه">
   <div class="stat"><span class="stat-num"><?= $attPct === null ? '—' : efa($attPct) . '٪' ?></span><span class="stat-label">نرخ حضور (<?= efa($attPresent) ?> از <?= efa($attTotal) ?> جلسه)</span></div>
   <div class="stat"><span class="stat-num"><?= efa(count($activeEnr)) ?></span><span class="stat-label">کلاس فعال</span></div>
@@ -178,3 +199,4 @@ $o = static fn(string $k, $d = '') => $old[$k] ?? $d;
   </ol>
   <?php endif; ?>
 </section>
+<?php endif; ?>

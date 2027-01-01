@@ -17,7 +17,7 @@ final class AuthController
             $error = $result === 'locked' ? t('flash.login_locked') : t('flash.login_failed');
             http_response_code($result === 'locked' ? 429 : 200);
         }
-        view('auth/login', ['username' => $username, 'error' => $error, 'title' => 'ورود'], 'layout/guest');
+        view('auth/login', ['username' => $username, 'error' => $error, 'title' => 'ورود', 'authLayout' => true], 'layout/guest');
     }
 
     public function logout(): void

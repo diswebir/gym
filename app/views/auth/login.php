@@ -1,10 +1,7 @@
-<section class="login-card" aria-labelledby="login-title">
-  <div class="login-head">
-    <span class="brand-mark brand-mark-lg" aria-hidden="true"><?= e(initials(APP_NAME)) ?></span>
-    <div>
-      <h1 id="login-title"><?= e(APP_NAME) ?></h1>
-      <p class="muted">برای ادامه وارد حساب کاربری خود شوید.</p>
-    </div>
+<section class="auth-card" aria-labelledby="login-title">
+  <div>
+    <h1 id="login-title" class="auth-title">ورود به پنل باشگاه</h1>
+    <p class="muted">نام کاربری و رمز عبوری را که مدیر باشگاه برایتان ساخته وارد کنید.</p>
   </div>
   <?php if ($error !== ''): ?>
   <div class="flash flash-error" role="alert"><?= e($error) ?></div>
@@ -17,8 +14,12 @@
     </div>
     <div class="field">
       <label for="password">رمز عبور</label>
-      <input id="password" name="password" type="password" dir="ltr" autocomplete="current-password" required>
+      <span class="pw-field">
+        <input id="password" name="password" type="password" dir="ltr" autocomplete="current-password" required>
+        <button type="button" class="pw-toggle" data-pw-toggle="password" aria-label="نمایش رمز" aria-pressed="false"><?= icon('eye') ?></button>
+      </span>
     </div>
-    <button type="submit" class="btn btn-primary btn-block">ورود</button>
+    <button type="submit" class="btn btn-primary btn-lg btn-block">ورود</button>
   </form>
+  <p class="auth-foot">پس از ۵ تلاش ناموفق، ورود به مدت ۱۵ دقیقه بسته می‌شود · نسخه <?= efa(APP_VERSION) ?></p>
 </section>

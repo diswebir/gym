@@ -29,6 +29,12 @@
         <div class="field"><label for="start_j">از تاریخ</label><?= jdate_input('start_j', (string)($old['start_j'] ?? Jdate::today()), $errors, true) ?><?= field_error($errors, 'start_j') ?></div>
         <div class="field"><label for="end_j">تا تاریخ (اختیاری)</label><?= jdate_input('end_j', (string)($old['end_j'] ?? ''), $errors) ?><?= field_error($errors, 'end_j') ?></div>
       </div>
+      <div class="field">
+        <label for="discount_pct">تخفیف شهریه (درصد، اختیاری)</label>
+        <input id="discount_pct" name="discount_pct" type="text" inputmode="numeric" dir="ltr" maxlength="3" placeholder="۰" value="<?= e(fa((string)($old['discount_pct'] ?? ''))) ?>"<?= aria_err($errors, 'discount_pct') ?>>
+        <p class="hint">روی همه صورتحساب‌های شهریه این ثبت‌نام اعمال می‌شود (مثلاً خواهر و برادر، ورزشکار قهرمان).</p>
+        <?= field_error($errors, 'discount_pct') ?>
+      </div>
       <button type="submit" class="btn btn-primary"><?= icon('plus') ?><span>ثبت‌نام</span></button>
     </form>
     <?php endif; ?>
@@ -49,23 +55,23 @@
     </header>
     <?php if (!$rows): ?><p class="empty">موردی نیست.</p><?php else: ?>
     <div class="table-wrap">
-    <table class="table">
+    <table class="table responsive">
       <thead><tr><th scope="col">ورزشکار</th><th scope="col">کلاس</th><th scope="col">از</th><th scope="col">تا</th><th scope="col">وضعیت</th><th scope="col"><span class="sr-only">عملیات</span></th></tr></thead>
       <tbody>
       <?php foreach ($rows as $r): ?>
       <tr>
-        <td><a href="<?= e(url('athletes/show', ['id' => $r['athlete_id']])) ?>"><?= e($r['first_name'] . ' ' . $r['last_name']) ?></a></td>
-        <td><a href="<?= e(url('classes/show', ['id' => $r['class_id']])) ?>"><?= e($r['class_title']) ?></a> <small class="muted"><?= e($r['sport_name']) ?></small></td>
-        <td class="num"><?= e(jdate_fa($r['start_date'])) ?></td>
-        <td class="num"><?= e(jdate_fa($r['end_date'])) ?></td>
-        <td><span class="badge badge-<?= e($r['status']) ?>"><?= e(t('enr.' . $r['status'])) ?></span></td>
+        <td class="primary"><a href="<?= e(url('athletes/show', ['id' => $r['athlete_id']])) ?>"><?= e($r['first_name'] . ' ' . $r['last_name']) ?></a><?php if ((int)($r['discount_pct'] ?? 0) > 0): ?> <span class="chip num"><?= efa($r['discount_pct']) ?>٪ تخفیف</span><?php endif; ?></td>
+        <td data-label="کلاس"><span><a href="<?= e(url('classes/show', ['id' => $r['class_id']])) ?>"><?= e($r['class_title']) ?></a> <small class="muted"><?= e($r['sport_name']) ?></small></span></td>
+        <td class="num" data-label="از"><?= e(jdate_fa($r['start_date'])) ?></td>
+        <td class="num" data-label="تا"><?= e(jdate_fa($r['end_date'])) ?></td>
+        <td class="pin" data-label="وضعیت"><span class="badge badge-<?= e($r['status']) ?>"><?= e(t('enr.' . $r['status'])) ?></span></td>
         <td class="actions">
           <?php if ($r['status'] === 'active'): ?>
           <form method="post" action="<?= e(url('enrollments/end', ['id' => $r['id']])) ?>" class="inline" data-confirm="ثبت‌نام پایان یابد؟">
             <?= csrf_field() ?><input type="hidden" name="status" value="ended">
             <button class="btn btn-sm btn-ghost" type="submit">پایان</button>
           </form>
-          <form method="post" action="<?= e(url('enrollments/end', ['id' => $r['id']])) ?>" class="inline" data-confirm="ثبت‌نام لغو شود؟">
+          <form method="post" action="<?= e(url('enrollments/end', ['id' => $r['id']])) ?>" class="inline" data-confirm="ثبت‌نام لغو شود؟ صورتحساب‌های قبلی باقی می‌مانند و در صورت نیاز باید جداگانه باطل شوند." data-confirm-ok="لغو ثبت‌نام">
             <?= csrf_field() ?><input type="hidden" name="status" value="cancelled">
             <button class="btn btn-sm btn-ghost" type="submit">لغو</button>
           </form>

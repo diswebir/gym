@@ -11,6 +11,7 @@
       <option value="active"<?= selected('active', $status) ?>>فعال</option>
       <option value="inactive"<?= selected('inactive', $status) ?>>غیرفعال</option>
       <option value="all"<?= selected('all', $status) ?>>همه</option>
+      <?php if ($admin): ?><option value="debtors"<?= selected('debtors', $status) ?>>بدهکاران</option><?php endif; ?>
     </select>
     <label class="sr-only" for="f-sport">رشته</label>
     <select id="f-sport" name="sport" data-autosubmit>
@@ -25,26 +26,32 @@
 <p class="muted small result-count"><?= efa($total) ?> ورزشکار</p>
 
 <?php if (!$athletes): ?>
-<div class="empty-state"><h2>ورزشکاری پیدا نشد</h2><?php if ($admin && $q === ''): ?><p><a class="btn btn-primary" href="<?= e(url('athletes/form')) ?>">ثبت اولین ورزشکار</a></p><?php endif; ?></div>
+<div class="empty-state"><span class="empty-icon"><?= icon($q !== '' ? 'search' : 'athletes') ?></span>
+  <h2><?= $q !== '' ? 'نتیجه‌ای برای «' . e($q) . '» پیدا نشد' : ($status === 'debtors' ? 'بدهکاری وجود ندارد' : 'ورزشکاری پیدا نشد') ?></h2>
+  <p><?= $q !== '' ? 'نام، شماره موبایل یا کد ملی را بررسی کنید؛ اعداد فارسی و انگلیسی هر دو پذیرفته می‌شوند.' : ($admin ? 'ورزشکاران را ثبت کنید تا بتوانید آن‌ها را در کلاس‌ها ثبت‌نام کنید.' : 'هنوز ورزشکاری در کلاس‌های شما ثبت‌نام نکرده است.') ?></p>
+  <?php if ($admin && $q === '' && $status !== 'debtors'): ?><a class="btn btn-primary" href="<?= e(url('athletes/form')) ?>"><?= icon('plus') ?><span>ثبت اولین ورزشکار</span></a><?php endif; ?></div>
 <?php else: ?>
 <div class="table-wrap">
-<table class="table">
+<table class="table responsive">
   <caption class="sr-only">فهرست ورزشکاران</caption>
-  <thead><tr><th scope="col">نام</th><th scope="col">رشته‌ها</th><th scope="col">کلاس فعال</th><th scope="col">موبایل</th><th scope="col">سن</th></tr></thead>
+  <thead><tr><th scope="col">نام</th><th scope="col">رشته‌ها</th><th scope="col" class="num">کلاس فعال</th><th scope="col">موبایل</th><th scope="col" class="num">سن</th><?php if ($admin): ?><th scope="col" class="amount">مانده حساب</th><?php endif; ?></tr></thead>
   <tbody>
   <?php foreach ($athletes as $a): $age = age_from($a['birth_date']); ?>
   <tr<?= (int)$a['is_active'] ? '' : ' class="is-muted"' ?>>
-    <td>
+    <td class="primary">
       <a class="cell-person" href="<?= e(url('athletes/show', ['id' => $a['id']])) ?>">
         <?php if ($a['photo']): ?><img class="avatar avatar-sm" src="<?= e(url('athletes/photo', ['id' => $a['id']])) ?>" alt="" loading="lazy" width="32" height="32"><?php else: ?><span class="avatar avatar-sm" aria-hidden="true"><?= e(initials($a['first_name'])) ?></span><?php endif; ?>
         <strong><?= e($a['first_name'] . ' ' . $a['last_name']) ?></strong>
       </a>
       <?php if (!(int)$a['is_active']): ?><span class="badge badge-off"><?= e(t('status.inactive')) ?></span><?php endif; ?>
     </td>
-    <td><?= $a['sports'] ? e($a['sports']) : '<span class="muted">—</span>' ?></td>
-    <td class="num"><?= efa($a['classes']) ?></td>
-    <td class="num" dir="ltr"><?= $a['mobile'] ? efa($a['mobile']) : '' ?></td>
-    <td class="num"><?= $age !== null ? efa($age) : '' ?></td>
+    <td data-label="رشته‌ها"><?= $a['sports'] ? e($a['sports']) : '<span class="muted">—</span>' ?></td>
+    <td class="num" data-label="کلاس فعال"><?= efa($a['classes']) ?></td>
+    <td class="num" data-label="موبایل"><span dir="ltr"><?= $a['mobile'] ? efa($a['mobile']) : '—' ?></span></td>
+    <td class="num" data-label="سن"><?= $age !== null ? efa($age) : '—' ?></td>
+    <?php if ($admin): $b = $balances[(int)$a['id']] ?? 0; ?>
+    <td class="amount<?= $b > 0 ? ' text-danger' : '' ?>" data-label="مانده"><?= $b > 0 ? e(amount_fa($b)) : ($b < 0 ? '<span class="text-ok">+' . e(amount_fa(-$b)) . '</span>' : '<span class="muted">تسویه</span>') ?></td>
+    <?php endif; ?>
   </tr>
   <?php endforeach; ?>
   </tbody>

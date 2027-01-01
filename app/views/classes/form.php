@@ -55,14 +55,15 @@
   </div>
   <div class="row-2">
     <div class="field">
-      <label for="fee">شهریه (تومان، اختیاری)</label>
-      <input id="fee" name="fee" type="text" inputmode="numeric" dir="ltr" value="<?= e($class['fee']) ?>"<?= aria_err($errors, 'fee') ?>>
+      <label for="fee">شهریه (اختیاری)</label>
+      <?= money_input('fee', is_numeric($class['fee']) ? (int)$class['fee'] : null, $errors) ?>
+      <p class="hint">با تعیین شهریه، صورتحساب هر ورزشکار ثبت‌نام‌شده خودکار صادر می‌شود.</p>
       <?= field_error($errors, 'fee') ?>
     </div>
     <div class="field">
       <label for="fee_period">دوره پرداخت</label>
       <select id="fee_period" name="fee_period">
-        <?php foreach (['monthly', 'session', 'term'] as $p): ?><option value="<?= $p ?>"<?= selected($p, $class['fee_period'] ?? 'monthly') ?>><?= e(t('fee.' . $p)) ?></option><?php endforeach; ?>
+        <?php foreach (['monthly', 'session', 'term', 'once'] as $p): ?><option value="<?= $p ?>"<?= selected($p, $class['fee_period'] ?? 'monthly') ?>><?= e(t('fee.' . $p)) ?></option><?php endforeach; ?>
       </select>
     </div>
   </div>
