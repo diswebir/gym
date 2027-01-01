@@ -33,6 +33,18 @@ ok('normalizeMobile +98..', Sms::normalizeMobile('+989121234567') === '091212345
 ok('normalizeMobile 0098..', Sms::normalizeMobile('00989121234567') === '09121234567');
 ok('normalizeMobile 912..', Sms::normalizeMobile('9121234567') === '09121234567');
 ok('normalizeMobile rejects landline', Sms::normalizeMobile('02188776655') === null);
+
+echo "== Required mobile (4.1): what the forms and CSV import accept\n";
+ok('mobile: Arabic-Indic digits', Sms::normalizeMobile('٠٩١٢١٢٣٤٥٦٧') === '09121234567');
+ok('mobile: 98 with spaces', Sms::normalizeMobile('98 912 123 4567') === '09121234567');
+ok('mobile: dashes', Sms::normalizeMobile('0912-123-4567') === '09121234567');
+ok('mobile: +98 with Persian digits', Sms::normalizeMobile('+۹۸۹۱۲۱۲۳۴۵۶۷') === '09121234567');
+ok('mobile: empty is missing (required)', Sms::normalizeMobile('') === null && Sms::normalizeMobile(null) === null);
+ok('mobile: too short / too long / not 09', Sms::normalizeMobile('0912123') === null && Sms::normalizeMobile('091212345678') === null && Sms::normalizeMobile('08121234567') === null);
+ok('mobile: required-field message is Persian', strpos(t('v.mobile_required'), 'الزامی') !== false);
+$mig = file_get_contents(__DIR__ . '/../database/migrations/006_staff_mobile.php');
+ok('schema + migration add nullable users.mobile (legacy rows keep working)', strpos((string)file_get_contents(__DIR__ . '/../database/schema.sql'), "`full_name` VARCHAR(150) NOT NULL,\n  `mobile` VARCHAR(15) NULL,\n  `role`") !== false
+    && strpos((string)$mig, 'ADD COLUMN `mobile` VARCHAR(15) NULL') !== false);
 ok('e164 mobile', Sms::e164('09121234567') === '+989121234567');
 ok('e164 line number', Sms::e164('3000505') === '+983000505');
 $r = Sms::render('{name} عزیز، مانده {balance} در {club}. {unknown}', ['name' => 'علی', 'balance' => '120000 تومان']);

@@ -49,6 +49,7 @@ CREATE TABLE IF NOT EXISTS `{p}users` (
   `username` VARCHAR(60) NOT NULL,
   `password_hash` VARCHAR(255) NOT NULL,
   `full_name` VARCHAR(150) NOT NULL,
+  `mobile` VARCHAR(15) NULL,
   `role` ENUM('admin','coach') NOT NULL DEFAULT 'coach',
   `coach_id` INT UNSIGNED NULL,
   `is_active` TINYINT(1) NOT NULL DEFAULT 1,

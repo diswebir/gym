@@ -26,6 +26,8 @@ final class AthletesController
             $where[] = 'a.is_active = 1';
         } elseif ($status === 'inactive') {
             $where[] = 'a.is_active = 0';
+        } elseif ($status === 'nomobile') {
+            $where[] = "(a.mobile IS NULL OR a.mobile = '')"; // records from before mobile became required
         }
         if ($q !== '') {
             $where[] = '(CONCAT(a.first_name, " ", a.last_name) LIKE :q1 OR a.mobile LIKE :q2 OR a.national_code LIKE :q3)';
@@ -212,8 +214,12 @@ final class AthletesController
                 $errors['national_code'] = t('v.ncode_taken');
             }
         }
-        if ($data['mobile'] !== '' && !valid_mobile($data['mobile'])) {
-            $errors['mobile'] = t('v.mobile');
+        // Required (4.1); siblings may share a parent's number, so it is not unique.
+        $mobile = Sms::normalizeMobile($data['mobile']);
+        if ($mobile === null) {
+            $errors['mobile'] = t('v.mobile_required');
+        } else {
+            $data['mobile'] = $mobile;
         }
         if ($data['emergency_phone'] !== '' && !valid_phone($data['emergency_phone'])) {
             $errors['emergency_phone'] = t('v.phone');
@@ -237,7 +243,7 @@ final class AthletesController
             $this->render(array_merge($data, ['id' => $id, 'birth_j' => $birthJ, 'photo' => $existing['photo'] ?? null]), $errors);
             return;
         }
-        foreach (['national_code', 'mobile', 'gender', 'emergency_name', 'emergency_phone', 'notes'] as $k) {
+        foreach (['national_code', 'gender', 'emergency_name', 'emergency_phone', 'notes'] as $k) {
             $data[$k] = $data[$k] === '' ? null : $data[$k];
         }
         $data['birth_date'] = $birth;

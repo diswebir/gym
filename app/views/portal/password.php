@@ -16,5 +16,12 @@
     <?php if ($me['mobile']): ?><div><dt>موبایل</dt><dd class="num" dir="ltr"><?= efa($me['mobile']) ?></dd></div><?php endif; ?>
     <?php if ($me['birth_date']): ?><div><dt>تولد</dt><dd class="num"><?= e(jdate_long($me['birth_date'])) ?></dd></div><?php endif; ?>
   </dl>
+  <?php if (!$me['mobile']): ?>
+  <form method="post" action="<?= e(url('portal/password')) ?>" class="stack" novalidate id="mobile-form">
+    <?= csrf_field() ?>
+    <div class="field"><label for="mobile">شماره موبایل <span class="req" aria-hidden="true">*</span></label><input id="mobile" name="mobile" type="tel" inputmode="tel" autocomplete="tel" dir="ltr" maxlength="20" placeholder="09xxxxxxxxx" required<?= aria_err($errors, 'mobile') ?>><?= field_error($errors, 'mobile') ?><p class="hint">شماره موبایل شما ثبت نشده است؛ ثبت آن الزامی است (مثل ۰۹۱۲۱۲۳۴۵۶۷).</p></div>
+    <button type="submit" class="btn btn-primary">ثبت موبایل</button>
+  </form>
+  <?php endif; ?>
   <p class="hint">برای اصلاح این اطلاعات با باشگاه تماس بگیرید.</p>
 </section>

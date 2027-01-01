@@ -21,9 +21,9 @@ final class UsersController
     public function form(): void
     {
         $id = get_int('id');
-        $u = ['id' => 0, 'username' => '', 'full_name' => '', 'is_active' => 1];
+        $u = ['id' => 0, 'username' => '', 'full_name' => '', 'mobile' => '', 'is_active' => 1];
         if ($id) {
-            $u = DB::one("SELECT id, username, full_name, is_active FROM {users} WHERE id = ? AND role = 'admin'", [$id]) ?? abort(404);
+            $u = DB::one("SELECT id, username, full_name, mobile, is_active FROM {users} WHERE id = ? AND role = 'admin'", [$id]) ?? abort(404);
         }
         $this->render($u, []);
     }
@@ -36,6 +36,7 @@ final class UsersController
         $data = [
             'full_name' => post_str('full_name', 150),
             'username' => mb_strtolower(post_str('username', 60)),
+            'mobile' => post_num('mobile'),
             'is_active' => isset($_POST['is_active']) ? 1 : 0,
         ];
         $password = is_string($_POST['password'] ?? null) ? $_POST['password'] : '';
@@ -48,6 +49,12 @@ final class UsersController
             $errors['username'] = t('v.username');
         } elseif ((int)DB::value('SELECT COUNT(*) FROM {users} WHERE username = ? AND id <> ?', [$data['username'], $id]) > 0) {
             $errors['username'] = t('v.username_taken');
+        }
+        $mobile = Sms::normalizeMobile($data['mobile']);
+        if ($mobile === null) {
+            $errors['mobile'] = t('v.mobile_required');
+        } else {
+            $data['mobile'] = $mobile;
         }
         if (!$existing || $password !== '') {
             if (mb_strlen($password) < 8) {

@@ -28,6 +28,9 @@ foreach ($attTrend as [$d, $pr, $tot]) {
 <?php if ($noCoachLink): ?>
 <div class="flash flash-info" role="status">حساب شما هنوز به پروفایل مربی وصل نشده است. از مدیر باشگاه بخواهید آن را تنظیم کند.</div>
 <?php endif; ?>
+<?php if (!empty($noMobile)): ?>
+<div class="flash flash-info" role="status" data-nomobile="<?= (int)$noMobile ?>"><?= efa($noMobile) ?> ورزشکار فعال شماره موبایل ندارد. <a href="<?= e(url('athletes', ['status' => 'nomobile'])) ?>">فهرست بدون موبایل</a></div>
+<?php endif; ?>
 
 <section class="today-band" aria-labelledby="band-h">
   <div>

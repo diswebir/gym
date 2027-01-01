@@ -179,6 +179,9 @@ final class PortalController
             [$aid, date('Y-m-d', strtotime('-30 days'))]
         );
         $last = DB::one('SELECT assessed_on, weight, metric_name, metric_value, score FROM {assessments} WHERE athlete_id = ? ORDER BY assessed_on DESC, id DESC LIMIT 1', [$aid]);
+        if ((string)(PortalAuth::athlete()['mobile'] ?? '') === '') {
+            flash('info', 'شماره موبایل شما ثبت نشده است؛ از «حساب من» آن را ثبت کنید.');
+        }
         $this->render('portal/home', [
             'title' => 'خانه', 'pnav' => 'home', 'classes' => $classes, 'upcoming' => $this->upcoming($classes, 6),
             'balance' => $st['balance'], 'overdue' => $st['overdue'], 'att' => $att, 'last' => $last,
@@ -303,6 +306,24 @@ final class PortalController
     {
         $aid = PortalAuth::id();
         $errors = [];
+        // Records from before mobile became required (4.1): the athlete may add a number once;
+        // changing an existing one stays with the club (it is also the OTP reset channel).
+        if (is_post() && isset($_POST['mobile'])) {
+            $mobile = Sms::normalizeMobile(post_num('mobile'));
+            if ((string)(PortalAuth::athlete()['mobile'] ?? '') !== '') {
+                redirect('portal/password');
+            }
+            if ($mobile !== null) {
+                DB::run("UPDATE {athletes} SET mobile = ? WHERE id = ? AND (mobile IS NULL OR mobile = '')", [$mobile, $aid]);
+                Activity::log('athlete.mobile', 'ورزشکار شماره موبایل خود را در پنل ثبت کرد', 'athletes/show', $aid);
+                flash('success', t('flash.saved'));
+                redirect('portal/password');
+            }
+            $errors['mobile'] = t('v.mobile_required');
+            flash('error', t('v.form'));
+            $this->render('portal/password', ['title' => 'تغییر رمز عبور', 'pnav' => 'password', 'errors' => $errors]);
+            return;
+        }
         if (is_post()) {
             $cur = is_string($_POST['current'] ?? null) ? $_POST['current'] : '';
             $pw = is_string($_POST['password'] ?? null) ? $_POST['password'] : '';

@@ -81,8 +81,13 @@ req POST "/install/?step=2" --data-urlencode "_csrf=$T" --data-urlencode "host=$
   --data-urlencode "name=$DB_NAME" --data-urlencode "user=$DB_USER" --data-urlencode "pass=$DB_PASS" --data-urlencode "prefix=$DB_PREFIX"
 expect "step 2 connects and moves to step 3" bash -c "[[ '$LOC' == *step=3 ]]"
 req GET "/install/?step=3"; T=$(csrf)
+expect "step 3 admin mobile field is required + tel keypad" bash -c "grep -q 'name=\"mobile\" type=\"tel\"' '$OUT' && grep -q 'inputmode=\"tel\"[^>]*required' '$OUT'"
 req POST "/install/?step=3" --data-urlencode "_csrf=$T" --data-urlencode "site_name=باشگاه آزمایشی" --data-urlencode "timezone=Asia/Tehran" \
   --data-urlencode "full_name=مدیر آزمایشی" --data-urlencode "username=admin" --data-urlencode "password=Admin@12345" --data-urlencode "password2=Admin@12345"
+expect "step 3 without admin mobile is rejected" bash -c "[[ '$CODE' == 200 ]] && grep -q 'شماره موبایل الزامی است' '$OUT'"
+T=$(csrf)
+req POST "/install/?step=3" --data-urlencode "_csrf=$T" --data-urlencode "site_name=باشگاه آزمایشی" --data-urlencode "timezone=Asia/Tehran" \
+  --data-urlencode "full_name=مدیر آزمایشی" --data-urlencode "mobile=+۹۸ ۹۱۲ ۰۰۰ ۱۱۱۱" --data-urlencode "username=admin" --data-urlencode "password=Admin@12345" --data-urlencode "password2=Admin@12345"
 expect "step 3 moves to step 4" bash -c "[[ '$LOC' == *step=4 ]]"
 req GET "/install/?step=4"; T=$(csrf)
 req POST "/install/?step=4" --data-urlencode "_csrf=$T"
@@ -204,7 +209,7 @@ expect "charge generation is idempotent" has 'تازه‌ای وجود نداش�
 
 echo "== v2: admin users"
 req GET "/index.php?r=users/form"; T=$(csrf)
-req POST "/index.php?r=users/save" --data-urlencode "_csrf=$T" --data-urlencode "full_name=مدیر دوم" --data-urlencode "username=admin2" \
+req POST "/index.php?r=users/save" --data-urlencode "_csrf=$T" --data-urlencode "full_name=مدیر دوم" --data-urlencode "username=admin2" --data-urlencode "mobile=09120003333" \
   --data-urlencode "password=Admin2@12345" --data-urlencode "password2=Admin2@12345" --data-urlencode "is_active=1"
 expect "second admin created" bash -c "[[ '$CODE' == 303 && '$LOC' == *r=users ]]"
 req GET "/index.php?r=users"; T=$(csrf)
@@ -214,7 +219,7 @@ expect "admin cannot deactivate own account" has 'نمی‌توانید حساب
 
 echo "== v2: coach has no finance access"
 req GET "/index.php?r=coaches/form"; T=$(csrf)
-req POST "/index.php?r=coaches/save" --data-urlencode "_csrf=$T" --data-urlencode "full_name=مربی آزمایشی" --data-urlencode "is_active=1" \
+req POST "/index.php?r=coaches/save" --data-urlencode "_csrf=$T" --data-urlencode "full_name=مربی آزمایشی" --data-urlencode "is_active=1" --data-urlencode "mobile=0098 912 000 2222" \
   --data-urlencode "username=coach1" --data-urlencode "password=Coach@12345" --data-urlencode "login_active=1"
 CJAR="$WORK/coach.txt"; MAINJAR="$JAR"; JAR="$CJAR"
 req GET "/index.php?r=auth/login"; T=$(csrf)
@@ -446,7 +451,7 @@ expect "disabled account cannot sign in" has 'flash-error'
 JAR="$SAVEJAR"
 
 echo "== v3: CSV import / export"
-printf '\xEF\xBB\xBFنام;نام خانوادگی;کد ملی;موبایل;تاریخ تولد;جنسیت\nرضا;واردشده;0012345679;09351112233;1385/03/15;آقا\nکد;نامعتبر;1234567890;;;\nتکراری;باشگاه;499370899;;;\nمینا;فایلی;0020000006;۰۹۳۵۱۱۱۲۲۴۴;;خانم\nمینا;دوباره;0020000006;;;\nبد;موبایل;;0912;;\n;بی‌نام;;;;\nتاریخ;بد;;;1405/13/01;\n' > "$WORK/import.csv"
+printf '\xEF\xBB\xBFنام;نام خانوادگی;کد ملی;موبایل;تاریخ تولد;جنسیت\nرضا;واردشده;0012345679;09351112233;1385/03/15;آقا\nکد;نامعتبر;1234567890;;;\nتکراری;باشگاه;499370899;09351110000;;\nمینا;فایلی;0020000006;۰۹۳۵۱۱۱۲۲۴۴;;خانم\nمینا;دوباره;0020000006;09351110001;;\nبد;موبایل;;0912;;\n;بی‌نام;;;;\nتاریخ;بد;;09351110002;1405/13/01;\nبی;شماره;;;;\n' > "$WORK/import.csv"
 req GET "/index.php?r=backup"; T=$(csrf)
 req POST "/index.php?r=import/preview" -F "_csrf=$T" -F "csv=@$WORK/import.csv;type=text/csv"
 expect "import preview renders" bash -c "[[ '$CODE' == 200 ]] && grep -q 'آماده ورود' '$OUT'"
@@ -455,6 +460,7 @@ expect "preview flags invalid national code" has 'کد ملی نامعتبر ا�
 expect "preview flags existing national code (leading zero restored)" has 'قبلاً در باشگاه ثبت شده'
 expect "preview flags duplicate inside the file" has 'تکراری در همین فایل'
 expect "preview flags bad mobile / missing name / bad date" bash -c "grep -q 'موبایل نامعتبر' '$OUT' && grep -q 'نام و نام خانوادگی لازم' '$OUT' && grep -q 'تاریخ تولد نامعتبر' '$OUT'"
+expect "preview rejects a row without mobile (Persian error)" has 'موبایل لازم است'
 BEFORE=$(fq "SELECT COUNT(*) FROM {p}athletes")
 TOKEN=$(grep -o 'name="token" value="[a-f0-9]*"' "$OUT" | sed 's/.*value="//; s/"//'); T=$(csrf)
 req POST "/index.php?r=import/commit" --data-urlencode "_csrf=$T" --data-urlencode "token=$TOKEN"
@@ -487,7 +493,7 @@ req GET "/index.php?r=search&q=$(enc آزمایشی)"
 expect "search page finds the class" bash -c "grep -q 'کلاس آزمایشی' '$OUT'"
 BDAY=$(php -r 'date_default_timezone_set("Asia/Tehran"); require "app/core/Jdate.php"; [$y,$m,$d]=Jdate::parts(date("Y-m-d")); if ($m==12 && $d==30) { $d=29; } printf("%04d/%02d/%02d", $y-12, $m, $d);')
 req GET "/index.php?r=athletes/form"; T=$(csrf)
-req POST "/index.php?r=athletes/save" -F "_csrf=$T" -F "first_name=تولد" -F "last_name=امروزی" -F "birth_j=$BDAY" -F "is_active=1"
+req POST "/index.php?r=athletes/save" -F "_csrf=$T" -F "first_name=تولد" -F "last_name=امروزی" -F "mobile=09120004401" -F "birth_j=$BDAY" -F "is_active=1"
 req GET "/index.php?r=dashboard"
 expect "dashboard birthday list shows today's birthday" bash -c "grep -q 'تولدهای هفته' '$OUT' && grep -q 'تولد امروزی' '$OUT' && grep -q '۱۲ ساله' '$OUT'"
 req GET "/index.php?r=audit&entity=payment"
@@ -504,7 +510,7 @@ expect "backup download is gzip with the app header" bash -c "grep -qi 'attachme
 expect "backup has one statement per line and the end marker" bash -c "gunzip -c '$WORK/backup.sql.gz' | tail -1 | grep -q '^-- end' && ! gunzip -c '$WORK/backup.sql.gz' | grep -v '^--' | grep -qv ';\$'"
 ROWS_BEFORE=$(fq "SELECT CONCAT((SELECT COUNT(*) FROM {p}athletes),'|',(SELECT COUNT(*) FROM {p}payments),'|',(SELECT COUNT(*) FROM {p}charges),'|',(SELECT SUM(amount) FROM {p}payments),'|',(SELECT COUNT(*) FROM {p}athlete_accounts))")
 req GET "/index.php?r=athletes/form"; T=$(csrf)
-req POST "/index.php?r=athletes/save" -F "_csrf=$T" -F "first_name=پس‌از" -F "last_name=پشتیبان" -F "is_active=1"
+req POST "/index.php?r=athletes/save" -F "_csrf=$T" -F "first_name=پس‌از" -F "last_name=پشتیبان" -F "mobile=09120004402" -F "is_active=1"
 expect "data changed after the backup" test "$(fq "SELECT COUNT(*) FROM {p}athletes WHERE last_name='پشتیبان'")" = 1
 printf 'DROP TABLE users;\n' | gzip > "$WORK/evil.sql.gz"
 req GET "/index.php?r=backup"; T=$(csrf)
@@ -598,7 +604,7 @@ expect "pack sold: membership snapshot (3 sessions, 60 days)" test "$(fq "SELECT
 expect "plan charge issued (kind plan, 300,000 - 50,000)" test "$(fq "SELECT CONCAT(kind,'|',amount,'|',discount,'|',due_date) FROM {p}charges WHERE membership_id=$MEM")" = "plan|300000|50000|$TODAY_SQL"
 expect "ledger re-allocated after the sale (allocated = min(paid, billed))" test "$(fq "SELECT (SELECT COALESCE(SUM(al.amount),0) FROM {p}payment_allocations al JOIN {p}payments p ON p.id=al.payment_id WHERE p.athlete_id=$A1) = LEAST((SELECT COALESCE(SUM(amount),0) FROM {p}payments WHERE athlete_id=$A1 AND status='ok'), (SELECT COALESCE(SUM(amount-discount),0) FROM {p}charges WHERE athlete_id=$A1 AND status='open'))")" = 1
 req GET "/index.php?r=athletes/form"; T=$(csrf)
-req POST "/index.php?r=athletes/save" -F "_csrf=$T" -F "first_name=مهمان" -F "last_name=اشتراکی" -F "is_active=1"
+req POST "/index.php?r=athletes/save" -F "_csrf=$T" -F "first_name=مهمان" -F "last_name=اشتراکی" -F "mobile=09120004403" -F "is_active=1"
 AG=$(echo "$LOC" | grep -o 'id=[0-9]*' | grep -o '[0-9]*')
 req GET "/index.php?r=athletes/show&id=$AG&tab=plans"; T=$(csrf)
 req POST "/index.php?r=plans/sell" --data-urlencode "_csrf=$T" --data-urlencode "athlete_id=$AG" --data-urlencode "plan_id=$MONTHLY"
@@ -877,7 +883,7 @@ req POST "/index.php?r=coaches/save&id=$CID" --data-urlencode "_csrf=$T" --data-
   --data-urlencode "username=coach1" --data-urlencode "login_active=1"
 expect "payroll: percent over 100 rejected" test "$(fq "SELECT pay_mode FROM {p}coaches WHERE id=$CID")" = none
 T=$(csrf)
-req POST "/index.php?r=coaches/save&id=$CID" --data-urlencode "_csrf=$T" --data-urlencode "full_name=مربی آزمایشی" --data-urlencode "is_active=1" --data-urlencode "pay_mode=session" --data-urlencode "pay_rate=۲۰۰٬۰۰۰" \
+req POST "/index.php?r=coaches/save&id=$CID" --data-urlencode "_csrf=$T" --data-urlencode "full_name=مربی آزمایشی" --data-urlencode "is_active=1" --data-urlencode "mobile=09120002222" --data-urlencode "pay_mode=session" --data-urlencode "pay_rate=۲۰۰٬۰۰۰" \
   --data-urlencode "username=coach1" --data-urlencode "login_active=1"
 expect "payroll: per-session rate saved" test "$(fq "SELECT CONCAT(pay_mode,'|',pay_rate) FROM {p}coaches WHERE id=$CID")" = "session|200000"
 fq "UPDATE {p}classes SET coach_id=$CID WHERE id=$DAILY" >/dev/null
@@ -908,6 +914,94 @@ expect "anonymous GET portal/pay -> portal sign-in" bash -c "[[ '$CODE' == 303 &
 expect "backup includes the v4 tables" bash -c "php -r 'require \"app/core/Backup.php\"; echo implode(\",\", Backup::TABLES);' | grep -q 'memberships,charges' && php -r 'require \"app/core/Backup.php\"; echo implode(\",\", Backup::TABLES);' | grep -q 'gateway_transactions'"
 
 
+echo "== 4.1: mobile required for admins, coaches and athletes"
+SAVEJAR="$JAR"; JAR="$WORK/m41.txt"; login_as admin Admin@12345
+expect "installer stored the admin mobile normalised (+98, Persian digits)" test "$(fq "SELECT mobile FROM {p}users WHERE username='admin'")" = 09120001111
+expect "coach login account takes the coach's mobile (0098 form normalised)" test "$(fq "SELECT mobile FROM {p}users WHERE username='coach1'")" = 09120002222
+NATH=$(fq "SELECT COUNT(*) FROM {p}athletes")
+req GET "/index.php?r=athletes/form"; T=$(csrf)
+expect "athlete form: mobile required with tel keypad" bash -c "grep -q 'id=\"mobile\" name=\"mobile\" type=\"tel\" inputmode=\"tel\"[^>]*required' '$OUT'"
+req POST "/index.php?r=athletes/save" -F "_csrf=$T" -F "first_name=بی" -F "last_name=موبایل" -F "is_active=1"
+expect "athlete without mobile rejected (Persian error, nothing saved)" bash -c "[[ '$CODE' == 200 ]] && grep -q 'شماره موبایل الزامی است' '$OUT' && [[ \$(php tests/fixtures/seed_v1.php '$DB_HOST' '$DB_PORT' '$DB_NAME' '$DB_USER' '$DB_PASS' '$DB_PREFIX' --sql 'SELECT COUNT(*) FROM {p}athletes') == $NATH ]]"
+T=$(csrf)
+req POST "/index.php?r=athletes/save" -F "_csrf=$T" -F "first_name=بی" -F "last_name=موبایل" -F "mobile=0912123" -F "is_active=1"
+expect "athlete with a malformed mobile rejected" bash -c "[[ '$CODE' == 200 ]] && grep -q 'شماره موبایل الزامی است' '$OUT'"
+T=$(csrf)
+req POST "/index.php?r=athletes/save" -F "_csrf=$T" -F "first_name=خواهر" -F "last_name=محمدی" -F "mobile=٠٩١٢١١١٢٢٣٣" -F "is_active=1"
+expect "siblings may share a mobile (Arabic digits normalised)" bash -c "[[ '$CODE' == 303 ]] && [[ \$(php tests/fixtures/seed_v1.php '$DB_HOST' '$DB_PORT' '$DB_NAME' '$DB_USER' '$DB_PASS' '$DB_PREFIX' --sql \"SELECT COUNT(*) FROM {p}athletes WHERE mobile='09121112233'\") == 3 ]]"
+ADM2=$(fq "SELECT id FROM {p}users WHERE username='admin2'")
+req GET "/index.php?r=users/form&id=$ADM2"; T=$(csrf)
+expect "admin form shows the stored mobile" has 'value="09120003333"'
+req POST "/index.php?r=users/save&id=$ADM2" --data-urlencode "_csrf=$T" --data-urlencode "full_name=مدیر دوم" --data-urlencode "username=admin2" --data-urlencode "mobile=" --data-urlencode "is_active=1"
+expect "admin without mobile rejected" bash -c "[[ '$CODE' == 200 ]] && grep -q 'شماره موبایل الزامی است' '$OUT' && [[ \$(php tests/fixtures/seed_v1.php '$DB_HOST' '$DB_PORT' '$DB_NAME' '$DB_USER' '$DB_PASS' '$DB_PREFIX' --sql 'SELECT mobile FROM {p}users WHERE id=$ADM2') == 09120003333 ]]"
+req GET "/index.php?r=coaches/form&id=$CID"; T=$(csrf)
+req POST "/index.php?r=coaches/save&id=$CID" --data-urlencode "_csrf=$T" --data-urlencode "full_name=مربی آزمایشی" --data-urlencode "is_active=1" --data-urlencode "username=coach1" --data-urlencode "login_active=1"
+expect "coach without mobile rejected" bash -c "[[ '$CODE' == 200 ]] && grep -q 'شماره موبایل الزامی است' '$OUT' && [[ \$(php tests/fixtures/seed_v1.php '$DB_HOST' '$DB_PORT' '$DB_NAME' '$DB_USER' '$DB_PASS' '$DB_PREFIX' --sql 'SELECT mobile FROM {p}coaches WHERE id=$CID') == 09120002222 ]]"
+# Legacy staff (no mobile, e.g. after an upgrade): sent to the account page until they add one.
+fq "UPDATE {p}users SET mobile=NULL WHERE username IN ('admin2','coach1')" >/dev/null
+JAR="$WORK/m41b.txt"; login_as admin2 Admin2@12345
+expect "legacy admin signs in" bash -c "[[ '$CODE' == 303 && '$LOC' == *r=dashboard ]]"
+req GET "/index.php?r=dashboard"
+expect "legacy admin without mobile -> account page" bash -c "[[ '$CODE' == 303 && '$LOC' == *r=account ]]"
+req GET "/index.php?r=athletes"
+expect "... from any staff page" bash -c "[[ '$CODE' == 303 && '$LOC' == *r=account ]]"
+req GET "/index.php?r=notifications/count" "${JSONH[@]}"
+expect "JSON calls are not redirected" test "$CODE" = 200
+req GET "/index.php?r=account"
+expect "account page: Persian notice + mobile form" bash -c "[[ '$CODE' == 200 ]] && grep -q 'شماره موبایل خود را در همین صفحه ثبت کنید' '$OUT' && grep -q 'id=\"mobile-form\"' '$OUT'"
+T=$(csrf)
+req POST "/index.php?r=account" --data-urlencode "_csrf=$T" --data-urlencode "mobile=12345"
+expect "account: invalid mobile rejected" bash -c "[[ '$CODE' == 200 ]] && grep -q 'شماره موبایل الزامی است' '$OUT'"
+T=$(csrf)
+req POST "/index.php?r=account" --data-urlencode "_csrf=$T" --data-urlencode "mobile=۰۹۱۲ ۰۰۰ ۳۳۳۳"
+expect "account: mobile saved (normalised)" bash -c "[[ '$CODE' == 303 ]] && [[ \$(php tests/fixtures/seed_v1.php '$DB_HOST' '$DB_PORT' '$DB_NAME' '$DB_USER' '$DB_PASS' '$DB_PREFIX' --sql 'SELECT mobile FROM {p}users WHERE id=$ADM2') == 09120003333 ]]"
+req GET "/index.php?r=dashboard"
+expect "after adding a mobile the admin reaches the dashboard" test "$CODE" = 200
+JAR="$WORK/m41c.txt"; login_as coach1 Coach@12345
+req GET "/index.php?r=classes"
+expect "legacy coach without mobile -> account page" bash -c "[[ '$CODE' == 303 && '$LOC' == *r=account ]]"
+req GET "/index.php?r=account"; T=$(csrf)
+req POST "/index.php?r=account" --data-urlencode "_csrf=$T" --data-urlencode "mobile=09120002223"
+expect "coach's own mobile saved on the login and the coach profile" test "$(fq "SELECT CONCAT(u.mobile,'|',c.mobile) FROM {p}users u JOIN {p}coaches c ON c.id=u.coach_id WHERE u.username='coach1'")" = "09120002223|09120002223"
+req GET "/index.php?r=classes"
+expect "coach reaches classes after adding a mobile" test "$CODE" = 200
+# Legacy athletes without mobile: flagged in the list and counted on the admin dashboard.
+fq "UPDATE {p}athletes SET mobile=NULL WHERE id=$AG" >/dev/null
+JAR="$WORK/m41.txt"
+req GET "/index.php?r=dashboard"
+expect "admin dashboard counts active athletes without mobile" bash -c "grep -q 'data-nomobile=\"1\"' '$OUT' && grep -q 'status=nomobile' '$OUT'"
+req GET "/index.php?r=athletes&status=nomobile"
+expect "athletes filter «بدون موبایل» lists only them" bash -c "[[ '$CODE' == 200 ]] && grep -q 'اشتراکی' '$OUT' && grep -q 'badge-warn\">بدون موبایل' '$OUT' && ! grep -q 'امروزی' '$OUT'"
+# Athlete portal: a legacy athlete adds a mobile once.
+req GET "/index.php?r=athletes/show&id=$A0"; T=$(csrf)
+req POST "/index.php?r=athletes/portal&id=$A0" --data-urlencode "_csrf=$T" --data-urlencode "do=password" --data-urlencode "password=Mobile@4100" --data-urlencode "password2=Mobile@4100"
+fq "UPDATE {p}athletes SET mobile=NULL WHERE id=$A0" >/dev/null
+JAR="$WORK/m41p.txt"; portal_login "0499370899" "Mobile@4100"
+req GET "/index.php?r=portal"
+expect "portal home reminds a legacy athlete to add a mobile" has 'شماره موبایل شما ثبت نشده است'
+req GET "/index.php?r=portal/password"; T=$(csrf)
+expect "portal account page shows the mobile form" has 'id="mobile-form"'
+req POST "/index.php?r=portal/password" --data-urlencode "_csrf=$T" --data-urlencode "mobile=0912"
+expect "portal: invalid mobile rejected" bash -c "[[ '$CODE' == 200 ]] && grep -q 'شماره موبایل الزامی است' '$OUT'"
+T=$(csrf)
+req POST "/index.php?r=portal/password" --data-urlencode "_csrf=$T" --data-urlencode "mobile=۰۹۱۲۱۱۱۲۲۳۳"
+expect "portal: mobile saved (shared sibling number allowed)" bash -c "[[ '$CODE' == 303 ]] && [[ \$(php tests/fixtures/seed_v1.php '$DB_HOST' '$DB_PORT' '$DB_NAME' '$DB_USER' '$DB_PASS' '$DB_PREFIX' --sql 'SELECT mobile FROM {p}athletes WHERE id=$A0') == 09121112233 ]]"
+req GET "/index.php?r=portal/password"; T=$(csrf)
+expect "portal: form gone once a mobile exists" bash -c "! grep -q 'id=\"mobile-form\"' '$OUT'"
+req POST "/index.php?r=portal/password" --data-urlencode "_csrf=$T" --data-urlencode "mobile=09129999999"
+expect "portal: an existing mobile cannot be changed by the athlete" test "$(fq "SELECT mobile FROM {p}athletes WHERE id=$A0")" = 09121112233
+JAR="$SAVEJAR"
+
+
+LATEST=$(php -r 'require "app/core/Migrator.php"; echo Migrator::LATEST;')
+# upgraded_add_mobile: an upgraded admin has no mobile yet -> sent to the account page, adds one.
+upgraded_add_mobile() {
+  req GET "/index.php?r=dashboard"
+  expect "$1: upgraded admin without mobile -> account page" bash -c "[[ '$CODE' == 303 && '$LOC' == *r=account ]]"
+  req GET "/index.php?r=account"; T=$(csrf)
+  req POST "/index.php?r=account" --data-urlencode "_csrf=$T" --data-urlencode "mobile=09120009999"
+  expect "$1: admin adds a mobile on the account page" bash -c "[[ '$CODE' == 303 && '$LOC' == *r=account ]]"
+}
 echo "== v1 -> v4 upgrade (migration runner)"
 V1P="up$(date +%s)_"
 APP1="$DOC/old"; mkdir -p "$APP1" && unzip -q "$WORK/gym.zip" -d "$APP1"
@@ -929,7 +1023,8 @@ expect "upgrade screen shows pending version 1 -> 4" bash -c "[[ '$CODE' == 200 
 T=$(csrf)
 req POST "/index.php?r=system/migrate" --data-urlencode "_csrf=$T"
 expect "one-click migration redirects to dashboard" bash -c "[[ '$CODE' == 303 && '$LOC' == *r=dashboard ]]"
-expect "schema_version = 4 after upgrade" test "$(q "SELECT v FROM {p}settings WHERE k='schema_version'")" = 4
+expect "schema_version = $LATEST after upgrade" test "$(q "SELECT v FROM {p}settings WHERE k='schema_version'")" = "$LATEST"
+upgraded_add_mobile v1
 req GET "/index.php?r=dashboard"
 expect "dashboard works after upgrade" bash -c "[[ '$CODE' == 200 ]] && grep -q 'kpi-strip' '$OUT'"
 expect "v1 data kept (athlete still listed)" bash -c "curl -s -b '$JAR' '$BASE/index.php?r=athletes' | grep -q 'مهدی قدیمی'"
@@ -938,7 +1033,7 @@ expect "no back-dated tuition for pre-upgrade cycles" test "$(q "SELECT COUNT(*)
 q "UPDATE {p}settings SET v='1' WHERE k='schema_version'" >/dev/null
 req GET "/index.php?r=system/upgrade"; T=$(csrf)
 req POST "/index.php?r=system/migrate" --data-urlencode "_csrf=$T"
-expect "re-running the migration is idempotent" bash -c "[[ '$CODE' == 303 && '$LOC' == *r=dashboard ]] && [[ \$(php tests/fixtures/seed_v1.php '$DB_HOST' '$DB_PORT' '$DB_NAME' '$DB_USER' '$DB_PASS' '$V1P' --sql \"SELECT v FROM {p}settings WHERE k='schema_version'\") == 4 ]]"
+expect "re-running the migration is idempotent" bash -c "[[ '$CODE' == 303 && '$LOC' == *r=dashboard ]] && [[ \$(php tests/fixtures/seed_v1.php '$DB_HOST' '$DB_PORT' '$DB_NAME' '$DB_USER' '$DB_PASS' '$V1P' --sql \"SELECT v FROM {p}settings WHERE k='schema_version'\") == $LATEST ]]"
 php tests/fixtures/seed_v1.php "$DB_HOST" "$DB_PORT" "$DB_NAME" "$DB_USER" "$DB_PASS" "$DB_PREFIX" --columns > "$WORK/schema-fresh.txt"
 php tests/fixtures/seed_v1.php "$DB_HOST" "$DB_PORT" "$DB_NAME" "$DB_USER" "$DB_PASS" "$V1P" --columns > "$WORK/schema-upgraded.txt"
 if diff -u "$WORK/schema-fresh.txt" "$WORK/schema-upgraded.txt" > "$WORK/schema.diff"; then pass "v1->v4 upgraded schema == fresh v4 schema ($(wc -l < "$WORK/schema-fresh.txt") columns+indexes)"; else fail "v1->v4 upgraded schema == fresh v4 schema"; head -30 "$WORK/schema.diff"; fi
@@ -965,7 +1060,8 @@ req GET "/index.php?r=dashboard"
 expect "v2 install: admin is sent to the upgrade screen" bash -c "[[ '$CODE' == 303 && '$LOC' == *r=system/upgrade ]]"
 req GET "/index.php?r=system/upgrade"; T=$(csrf)
 req POST "/index.php?r=system/migrate" --data-urlencode "_csrf=$T"
-expect "v2 -> v4 migrations ran" test "$(v2q "SELECT v FROM {p}settings WHERE k='schema_version'")" = 4
+expect "v2 -> v4 migrations ran" test "$(v2q "SELECT v FROM {p}settings WHERE k='schema_version'")" = "$LATEST"
+upgraded_add_mobile v2
 expect "v2 money data intact (payment, allocation, void charge, discount)" test "$(v2q "SELECT CONCAT((SELECT SUM(amount) FROM {p}payments),'|',(SELECT SUM(amount) FROM {p}payment_allocations),'|',(SELECT status FROM {p}charges WHERE kind='manual'),'|',(SELECT discount_pct FROM {p}enrollments))")" = "300000|300000|void|10"
 expect "billing_start kept (no back-billing)" test "$(v2q "SELECT v FROM {p}settings WHERE k='billing_start'")" = "$BILL_BEFORE"
 expect "SMS defaults to the log driver after upgrade" test "$(v2q "SELECT v FROM {p}settings WHERE k='sms_driver'")" = log
@@ -979,7 +1075,7 @@ done
 v2q "UPDATE {p}settings SET v='2' WHERE k='schema_version'" >/dev/null
 req GET "/index.php?r=system/upgrade"; T=$(csrf)
 req POST "/index.php?r=system/migrate" --data-urlencode "_csrf=$T"
-expect "re-running migrations 003+004 is idempotent" test "$(v2q "SELECT v FROM {p}settings WHERE k='schema_version'")" = 4
+expect "re-running migrations 003+004 is idempotent" test "$(v2q "SELECT v FROM {p}settings WHERE k='schema_version'")" = "$LATEST"
 php tests/fixtures/seed_v1.php "$DB_HOST" "$DB_PORT" "$DB_NAME" "$DB_USER" "$DB_PASS" "$V2P" --columns > "$WORK/schema-up2.txt"
 if diff -u "$WORK/schema-fresh.txt" "$WORK/schema-up2.txt" > "$WORK/schema2.diff"; then pass "v2->v4 upgraded schema == fresh v4 schema"; else fail "v2->v4 upgraded schema == fresh v4 schema"; head -30 "$WORK/schema2.diff"; fi
 BASE="$OLDBASE"; JAR="$SAVEJAR"
@@ -1006,7 +1102,9 @@ req GET "/index.php?r=dashboard"
 expect "v3 install: admin is sent to the upgrade screen" bash -c "[[ '$CODE' == 303 && '$LOC' == *r=system/upgrade ]]"
 req GET "/index.php?r=system/upgrade"; T=$(csrf)
 req POST "/index.php?r=system/migrate" --data-urlencode "_csrf=$T"
-expect "v3 -> v4 migration ran" test "$(v3q "SELECT v FROM {p}settings WHERE k='schema_version'")" = 4
+expect "v3 -> v4 migration ran" test "$(v3q "SELECT v FROM {p}settings WHERE k='schema_version'")" = "$LATEST"
+upgraded_add_mobile v3
+expect "v3 coach login takes the coach profile's mobile (migration backfill)" test "$(v3q "SELECT mobile FROM {p}users WHERE username='coach3'")" = 09123334455
 expect "v3 money, SMS log and holidays intact" test "$(v3q "SELECT CONCAT((SELECT SUM(amount) FROM {p}payments),'|',(SELECT SUM(amount) FROM {p}payment_allocations),'|',(SELECT COUNT(*) FROM {p}charges),'|',(SELECT COUNT(*) FROM {p}sms_log),'|',(SELECT COUNT(*) FROM {p}session_cancellations))")" = "$MONEY_BEFORE"
 expect "online payment off + sandbox on after upgrade; coach pay defaults to none" test "$(v3q "SELECT CONCAT((SELECT v FROM {p}settings WHERE k='pay_gateway'),'|',(SELECT v FROM {p}settings WHERE k='pay_sandbox'),'|',(SELECT GROUP_CONCAT(DISTINCT pay_mode) FROM {p}coaches))")" = "none|1|none"
 expect "payments.method accepts online, charges.kind accepts plan" bash -c "[[ \$(php tests/fixtures/seed_v1.php '$DB_HOST' '$DB_PORT' '$DB_NAME' '$DB_USER' '$DB_PASS' '$V3P' --sql \"SELECT CONCAT(LOCATE('online', column_type) > 0) FROM information_schema.columns WHERE table_schema=DATABASE() AND table_name='${V3P}payments' AND column_name='method'\") == 1 ]]"
@@ -1022,7 +1120,7 @@ login_as admin Admin@12345
 v3q "UPDATE {p}settings SET v='3' WHERE k='schema_version'" >/dev/null
 req GET "/index.php?r=system/upgrade"; T=$(csrf)
 req POST "/index.php?r=system/migrate" --data-urlencode "_csrf=$T"
-expect "re-running migration 004 is idempotent" test "$(v3q "SELECT v FROM {p}settings WHERE k='schema_version'")" = 4
+expect "re-running migration 004 is idempotent" test "$(v3q "SELECT v FROM {p}settings WHERE k='schema_version'")" = "$LATEST"
 php tests/fixtures/seed_v1.php "$DB_HOST" "$DB_PORT" "$DB_NAME" "$DB_USER" "$DB_PASS" "$V3P" --columns > "$WORK/schema-up3.txt"
 if diff -u "$WORK/schema-fresh.txt" "$WORK/schema-up3.txt" > "$WORK/schema3.diff"; then pass "v3->v4 upgraded schema == fresh v4 schema"; else fail "v3->v4 upgraded schema == fresh v4 schema"; head -30 "$WORK/schema3.diff"; fi
 FK3=$(php tests/fixtures/seed_v1.php "$DB_HOST" "$DB_PORT" "$DB_NAME" "$DB_USER" "$DB_PASS" "$V3P" --sql "SELECT COUNT(*) FROM information_schema.referential_constraints WHERE constraint_schema=DATABASE() AND constraint_name LIKE '${V3P//_/\\_}%'")

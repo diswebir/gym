@@ -288,6 +288,13 @@ try {
                 'message' => 'سامانه در حال به‌روزرسانی است. مدیر باشگاه باید به‌روزرسانی را از حساب خود تأیید کند.'], 'layout/guest');
             exit;
         }
+        // 4.1: a mobile number is required for staff. Accounts from before that are sent to their
+        // account page (with a notice) until they add one; JSON calls are left alone.
+        if (!$schemaPending && !in_array($route, ['account', 'auth/logout'], true) && !wants_json()
+            && (string)DB::value('SELECT mobile FROM {users} WHERE id = ?', [(int)$user['id']]) === '') {
+            flash('info', 'برای ادامه، شماره موبایل خود را در همین صفحه ثبت کنید؛ ثبت موبایل برای همه مدیران و مربیان الزامی است.');
+            redirect('account');
+        }
     }
 
     (new $ctrl())->$method();

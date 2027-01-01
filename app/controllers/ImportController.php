@@ -271,10 +271,12 @@ final class ImportController
                     $msgs[] = 'کد ملی نامعتبر است.';
                 }
             }
-            if ($d['mobile'] !== '') {
+            if ($d['mobile'] === '') {
+                $msgs[] = 'موبایل لازم است (نمونه: ۰۹۱۲۱۲۳۴۵۶۷).';
+            } else {
                 $m = Sms::normalizeMobile($d['mobile']);
                 if ($m === null) {
-                    $msgs[] = 'موبایل نامعتبر است.';
+                    $msgs[] = 'موبایل نامعتبر است (۱۱ رقم و با ۰۹ شروع شود).';
                 } else {
                     $d['mobile'] = $m;
                 }

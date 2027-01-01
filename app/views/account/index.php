@@ -5,6 +5,17 @@
     <div><dt>نقش</dt><dd><?= e(t('role.' . $u['role'])) ?></dd></div>
   </dl>
 </section>
+<form method="post" action="<?= e(url('account')) ?>" class="panel form-narrow stack" novalidate id="mobile-form">
+  <?= csrf_field() ?>
+  <h2 class="section-title">شماره موبایل</h2>
+  <div class="field">
+    <label for="mobile">موبایل <span class="req" aria-hidden="true">*</span></label>
+    <input id="mobile" name="mobile" type="tel" inputmode="tel" autocomplete="tel" dir="ltr" maxlength="20" placeholder="09xxxxxxxxx" required value="<?= e($mobile) ?>"<?= aria_err($errors, 'mobile') ?>>
+    <p class="hint">الزامی؛ مثل ۰۹۱۲۱۲۳۴۵۶۷.</p>
+    <?= field_error($errors, 'mobile') ?>
+  </div>
+  <div class="form-actions"><button type="submit" class="btn btn-primary">ذخیره موبایل</button></div>
+</form>
 <form method="post" action="<?= e(url('account')) ?>" class="panel form-narrow stack" novalidate>
   <?= csrf_field() ?>
   <h2 class="section-title">تغییر رمز عبور</h2>

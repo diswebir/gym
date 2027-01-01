@@ -148,11 +148,12 @@ if (empty($_SESSION['install_db'])) {
 
 // ---------- Step 3: site & admin ----------
 if ($step === 3) {
-    $site = $_SESSION['install_site'] ?? ['site_name' => '', 'full_name' => '', 'username' => 'admin', 'timezone' => 'Asia/Tehran'];
+    $site = $_SESSION['install_site'] ?? ['site_name' => '', 'full_name' => '', 'mobile' => '', 'username' => 'admin', 'timezone' => 'Asia/Tehran'];
     if (is_post() && !$errors) {
         $site = [
             'site_name' => normalize_fa((string)($_POST['site_name'] ?? '')),
             'full_name' => normalize_fa((string)($_POST['full_name'] ?? '')),
+            'mobile' => post_num('mobile'),
             'username' => mb_strtolower(trim((string)($_POST['username'] ?? ''))),
             'timezone' => (string)($_POST['timezone'] ?? 'Asia/Tehran'),
         ];
@@ -163,6 +164,12 @@ if ($step === 3) {
         }
         if ($site['full_name'] === '' || mb_strlen($site['full_name']) > 150) {
             $errors['full_name'] = 'نام مدیر را وارد کنید.';
+        }
+        $mobile = Sms::normalizeMobile($site['mobile']);
+        if ($mobile === null) {
+            $errors['mobile'] = t('v.mobile_required');
+        } else {
+            $site['mobile'] = $mobile;
         }
         if (!preg_match('/^[a-z0-9._-]{3,60}$/', $site['username'])) {
             $errors['username'] = t('v.username');
@@ -185,7 +192,7 @@ if ($step === 3) {
     $in = static function (string $k, string $label, string $type = 'text', bool $ltr = false, string $hint = '') use ($site, $errors): string {
         $val = $type === 'password' ? '' : ($site[$k] ?? '');
         return '<div class="field"><label for="' . $k . '">' . e($label) . '</label><input id="' . $k . '" name="' . $k . '" type="' . $type . '"' . ($ltr ? ' dir="ltr"' : '')
-            . ($type === 'password' ? ' autocomplete="new-password"' : '') . ' value="' . e($val) . '"' . aria_err($errors, $k) . '>'
+            . ($type === 'password' ? ' autocomplete="new-password"' : '') . ($type === 'tel' ? ' inputmode="tel" autocomplete="tel" required' : '') . ' value="' . e($val) . '"' . aria_err($errors, $k) . '>'
             . ($hint ? '<p class="hint">' . e($hint) . '</p>' : '') . field_error($errors, $k) . '</div>';
     };
     $tzOpts = '';
@@ -197,6 +204,7 @@ if ($step === 3) {
         . '<div class="field"><label for="timezone">منطقه زمانی</label><select id="timezone" name="timezone" dir="ltr">' . $tzOpts . '</select></div>'
         . '<h2 class="section-title">حساب مدیر</h2>'
         . $in('full_name', 'نام و نام خانوادگی مدیر')
+        . $in('mobile', 'شماره موبایل مدیر', 'tel', true, 'الزامی؛ مثل ۰۹۱۲۱۲۳۴۵۶۷')
         . $in('username', 'نام کاربری (انگلیسی)', 'text', true)
         . '<div class="row-2">' . $in('password', 'رمز عبور (حداقل ۸ کاراکتر)', 'password', true) . $in('password2', 'تکرار رمز عبور', 'password', true) . '</div>'
         . '<div class="form-actions"><button class="btn btn-primary" type="submit">ادامه</button><a class="btn btn-ghost" href="?step=2">بازگشت</a></div></form>';
@@ -235,8 +243,8 @@ try {
     }
     $p = $db['prefix'];
     $now = date('Y-m-d H:i:s');
-    $pdo->prepare("INSERT INTO `{$p}users` (username, password_hash, full_name, role, is_active, created_at) VALUES (?, ?, ?, 'admin', 1, ?)")
-        ->execute([$site['username'], $_SESSION['install_hash'], $site['full_name'], $now]);
+    $pdo->prepare("INSERT INTO `{$p}users` (username, password_hash, full_name, mobile, role, is_active, created_at) VALUES (?, ?, ?, ?, 'admin', 1, ?)")
+        ->execute([$site['username'], $_SESSION['install_hash'], $site['full_name'], $site['mobile'] ?? null, $now]);
     $st = $pdo->prepare("INSERT INTO `{$p}settings` (k, v) VALUES (?, ?) ON DUPLICATE KEY UPDATE v = VALUES(v)");
     $st->execute(['schema_version', (string)Migrator::LATEST]);
     $st->execute(['installed_at', $now]);

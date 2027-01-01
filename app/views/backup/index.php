@@ -43,7 +43,7 @@ $mb = static fn(int $b) => $b >= PHP_INT_MAX ? 'نامحدود' : fa((string)rou
   <div class="stack">
     <section class="panel" aria-labelledby="im-h">
       <h2 id="im-h" class="section-title"><?= icon('athletes') ?>ورود ورزشکاران از فایل CSV</h2>
-      <p class="hint">ستون‌های لازم: نام، نام خانوادگی. اختیاری: کد ملی، موبایل، تاریخ تولد (شمسی)، جنسیت، تماس اضطراری، یادداشت. قبل از ثبت، پیش‌نمایش و خطاها نشان داده می‌شود و ردیف‌های تکراری (کد ملی یا نام+موبایل) وارد نمی‌شوند.</p>
+      <p class="hint">ستون‌های لازم: نام، نام خانوادگی، موبایل (ردیف بدون موبایل معتبر وارد نمی‌شود). اختیاری: کد ملی، تاریخ تولد (شمسی)، جنسیت، تماس اضطراری، یادداشت. قبل از ثبت، پیش‌نمایش و خطاها نشان داده می‌شود و ردیف‌های تکراری (کد ملی یا نام+موبایل) وارد نمی‌شوند.</p>
       <form method="post" action="<?= e(url('import/preview')) ?>" enctype="multipart/form-data" class="stack">
         <?= csrf_field() ?>
         <div class="field"><label for="csv">فایل CSV (UTF-8)</label><input id="csv" name="csv" type="file" accept=".csv,text/csv" required></div>

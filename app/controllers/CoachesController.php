@@ -70,8 +70,11 @@ final class CoachesController
         if ($data['full_name'] === '') {
             $errors['full_name'] = t('v.required');
         }
-        if ($data['mobile'] !== '' && !valid_mobile($data['mobile'])) {
-            $errors['mobile'] = t('v.mobile');
+        $mobile = Sms::normalizeMobile($data['mobile']);
+        if ($mobile === null) {
+            $errors['mobile'] = t('v.mobile_required');
+        } else {
+            $data['mobile'] = $mobile;
         }
         if ($data['national_code'] !== '') {
             if (!valid_national_code($data['national_code'])) {
@@ -101,7 +104,7 @@ final class CoachesController
                 'login_active' => $loginActive, 'has_login' => (bool)$existingUser]), $errors);
             return;
         }
-        foreach (['mobile', 'national_code', 'bio'] as $k) {
+        foreach (['national_code', 'bio'] as $k) {
             $data[$k] = $data[$k] === '' ? null : $data[$k];
         }
 
@@ -120,7 +123,7 @@ final class CoachesController
                 // A deactivated coach profile also disables its login.
                 $active = ($loginActive && $data['is_active']) ? 1 : 0;
                 if ($existingUser) {
-                    $upd = ['username' => $username, 'full_name' => $data['full_name'], 'is_active' => $active];
+                    $upd = ['username' => $username, 'full_name' => $data['full_name'], 'mobile' => $data['mobile'], 'is_active' => $active];
                     if ($password !== '') {
                         $upd['password_hash'] = password_hash($password, PASSWORD_DEFAULT);
                     }
@@ -128,7 +131,7 @@ final class CoachesController
                 } else {
                     DB::insert('users', [
                         'username' => $username, 'password_hash' => password_hash($password, PASSWORD_DEFAULT),
-                        'full_name' => $data['full_name'], 'role' => 'coach', 'coach_id' => $id,
+                        'full_name' => $data['full_name'], 'mobile' => $data['mobile'], 'role' => 'coach', 'coach_id' => $id,
                         'is_active' => $active, 'created_at' => now_sql(),
                     ]);
                 }

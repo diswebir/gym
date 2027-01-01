@@ -95,6 +95,7 @@ final class DashboardController
         }
 
         view('dashboard/index', [
+            'noMobile' => $admin ? (int)DB::value("SELECT COUNT(*) FROM {athletes} WHERE is_active = 1 AND (mobile IS NULL OR mobile = '')") : 0,
             'birthdays' => self::birthdays($admin ? 0 : $coachId, $admin),
             'attTrend' => $attTrend, 'attRate' => $attTotal ? (int)round($attPresent * 100 / $attTotal) : null,
             'finance' => $finance, 'activity' => $admin ? Activity::recent(7) : [],

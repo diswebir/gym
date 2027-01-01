@@ -9,8 +9,8 @@
     </div>
     <div class="row-2">
       <div class="field">
-        <label for="mobile">موبایل</label>
-        <input id="mobile" name="mobile" type="tel" inputmode="numeric" dir="ltr" maxlength="15" placeholder="09xxxxxxxxx" value="<?= e($coach['mobile']) ?>"<?= aria_err($errors, 'mobile') ?>>
+        <label for="mobile">موبایل <span class="req" aria-hidden="true">*</span></label>
+        <input id="mobile" name="mobile" type="tel" inputmode="tel" autocomplete="tel" dir="ltr" maxlength="20" placeholder="09xxxxxxxxx" required value="<?= e((string)$coach['mobile']) ?>"<?= aria_err($errors, 'mobile') ?>>
         <?= field_error($errors, 'mobile') ?>
       </div>
       <div class="field">

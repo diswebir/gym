@@ -11,6 +11,7 @@
       <option value="active"<?= selected('active', $status) ?>>فعال</option>
       <option value="inactive"<?= selected('inactive', $status) ?>>غیرفعال</option>
       <option value="all"<?= selected('all', $status) ?>>همه</option>
+      <option value="nomobile"<?= selected('nomobile', $status) ?>>بدون موبایل</option>
       <?php if ($admin): ?><option value="debtors"<?= selected('debtors', $status) ?>>بدهکاران</option><?php endif; ?>
     </select>
     <label class="sr-only" for="f-sport">رشته</label>
@@ -47,7 +48,7 @@
     </td>
     <td data-label="رشته‌ها"><?= $a['sports'] ? e($a['sports']) : '<span class="muted">—</span>' ?></td>
     <td class="num" data-label="کلاس فعال"><?= efa($a['classes']) ?></td>
-    <td class="num" data-label="موبایل"><span dir="ltr"><?= $a['mobile'] ? efa($a['mobile']) : '—' ?></span></td>
+    <td class="num" data-label="موبایل"><?= $a['mobile'] ? '<span dir="ltr">' . efa($a['mobile']) . '</span>' : '<span class="badge badge-warn">بدون موبایل</span>' ?></td>
     <td class="num" data-label="سن"><?= $age !== null ? efa($age) : '—' ?></td>
     <?php if ($admin): $b = $balances[(int)$a['id']] ?? 0; ?>
     <td class="amount<?= $b > 0 ? ' text-danger' : '' ?>" data-label="مانده"><?= $b > 0 ? e(amount_fa($b)) : ($b < 0 ? '<span class="text-ok">+' . e(amount_fa(-$b)) . '</span>' : '<span class="muted">تسویه</span>') ?></td>

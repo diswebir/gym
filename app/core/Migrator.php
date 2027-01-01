@@ -13,7 +13,7 @@ declare(strict_types=1);
  */
 final class Migrator
 {
-    public const LATEST = 4;
+    public const LATEST = 6;
 
     private static ?int $current = null;
 

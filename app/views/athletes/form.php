@@ -28,8 +28,9 @@
     </div>
     <div class="row-2">
       <div class="field">
-        <label for="mobile">موبایل</label>
-        <input id="mobile" name="mobile" type="tel" inputmode="numeric" dir="ltr" maxlength="15" placeholder="09xxxxxxxxx" value="<?= e($a['mobile']) ?>"<?= aria_err($errors, 'mobile') ?>>
+        <label for="mobile">موبایل <span class="req" aria-hidden="true">*</span></label>
+        <input id="mobile" name="mobile" type="tel" inputmode="tel" autocomplete="tel" dir="ltr" maxlength="20" placeholder="09xxxxxxxxx" required value="<?= e((string)$a['mobile']) ?>"<?= aria_err($errors, 'mobile') ?>>
+        <p class="hint">خواهر و برادرها می‌توانند شماره یکی از والدین را مشترک داشته باشند.</p>
         <?= field_error($errors, 'mobile') ?>
       </div>
       <fieldset class="field">

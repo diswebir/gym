@@ -12,6 +12,11 @@
       <input id="username" name="username" type="text" dir="ltr" maxlength="60" autocomplete="off" autocapitalize="none" spellcheck="false" required value="<?= e($u['username']) ?>"<?= aria_err($errors, 'username') ?>>
       <?= field_error($errors, 'username') ?>
     </div>
+    <div class="field">
+      <label for="mobile">موبایل <span class="req" aria-hidden="true">*</span></label>
+      <input id="mobile" name="mobile" type="tel" inputmode="tel" autocomplete="tel" dir="ltr" maxlength="20" placeholder="09xxxxxxxxx" required value="<?= e((string)($u['mobile'] ?? '')) ?>"<?= aria_err($errors, 'mobile') ?>>
+      <?= field_error($errors, 'mobile') ?>
+    </div>
   </div>
   <div class="form-section">
     <h2><?= $u['id'] ? 'تغییر رمز عبور' : 'رمز عبور' ?></h2>
