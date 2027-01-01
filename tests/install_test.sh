@@ -151,6 +151,109 @@ expect "dashboard shows class + enrollment" bash -c "grep -q 'کلاس آزما�
 req GET "/index.php?r=does/not-exist"
 expect "unknown route -> 404" test "$CODE" = 404
 
+echo "== v2: tuition & payments"
+A0=${ATH_IDS[0]}
+req GET "/index.php?r=athletes/show&id=$A0&tab=finance"
+expect "finance tab renders ledger" has 'ledger-summary'
+expect "monthly tuition auto-issued on enrollment (500,000)" has '۵۰۰٬۰۰۰'
+T=$(csrf)
+req POST "/index.php?r=finance/payment" --data-urlencode "_csrf=$T" --data-urlencode "athlete_id=$A0" --data-urlencode "amount=۲۰۰٬۰۰۰" \
+  --data-urlencode "method=cash" --data-urlencode "paid_j=$(grep -o 'name="paid_j"[^>]*value="[^"]*"' "$OUT" | head -1 | sed 's/.*value="//; s/"//')"
+expect "partial payment (Persian digits + separators) accepted" bash -c "[[ '$CODE' == 303 ]]"
+req GET "/index.php?r=athletes/show&id=$A0&tab=finance"
+expect "balance after partial payment = 300,000" has '۳۰۰٬۰۰۰'
+expect "charge state = partial" has 'badge-partial'
+T=$(csrf)
+req POST "/index.php?r=finance/payment" --data-urlencode "_csrf=$T" --data-urlencode "athlete_id=$A0" --data-urlencode "amount=100000" --data-urlencode "method=card"
+req GET "/index.php?r=athletes/show&id=$A0&tab=finance"
+expect "card payment without reference rejected" has 'err-reference'
+T=$(csrf)
+req POST "/index.php?r=finance/payment" --data-urlencode "_csrf=$T" --data-urlencode "athlete_id=$A0" --data-urlencode "amount=0" --data-urlencode "method=cash"
+req GET "/index.php?r=athletes/show&id=$A0&tab=finance"
+expect "zero amount rejected" has 'err-amount'
+T=$(csrf)
+req POST "/index.php?r=finance/charge" --data-urlencode "_csrf=$T" --data-urlencode "athlete_id=$A0" --data-urlencode "title=بیمه ورزشی" \
+  --data-urlencode "amount=150000" --data-urlencode "discount=50000" --data-urlencode "due_j=1405/01/01"
+req GET "/index.php?r=athletes/show&id=$A0&tab=finance"
+expect "manual charge with discount (net 100,000) recorded" bash -c "grep -q 'بیمه ورزشی' '$OUT' && grep -q '۴۰۰٬۰۰۰' '$OUT'"
+req GET "/index.php?r=finance/receipt&id=1"
+expect "receipt renders (200)" bash -c "[[ '$CODE' == 200 ]] && grep -q 'رسید دریافت وجه' '$OUT' && grep -q 'دویست هزار' '$OUT'"
+curl -s -b "$JAR" -D "$WORK/csvh.txt" -o "$WORK/p.csv" "$BASE/index.php?r=reports/csv&type=payments"
+expect "CSV: UTF-8 BOM" bash -c "[[ \$(head -c3 '$WORK/p.csv' | od -An -tx1 | tr -d ' \n') == efbbbf ]]"
+expect "CSV: text/csv attachment with Persian header" bash -c "grep -qi 'content-type: text/csv' '$WORK/csvh.txt' && grep -qi 'attachment' '$WORK/csvh.txt' && grep -q 'شماره رسید' '$WORK/p.csv'"
+for r in finance finance/payments reports users settings "users/form"; do
+  req GET "/index.php?r=$r"
+  expect "GET $r -> 200" bash -c "[[ '$CODE' == 200 ]] && grep -q 'class=\"page-title\"' '$OUT'"
+done
+req GET "/index.php?r=finance"; T=$(csrf)
+req POST "/index.php?r=finance/generate" --data-urlencode "_csrf=$T"
+req GET "/index.php?r=finance"
+expect "charge generation is idempotent" has 'تازه‌ای وجود نداشت'
+
+echo "== v2: admin users"
+req GET "/index.php?r=users/form"; T=$(csrf)
+req POST "/index.php?r=users/save" --data-urlencode "_csrf=$T" --data-urlencode "full_name=مدیر دوم" --data-urlencode "username=admin2" \
+  --data-urlencode "password=Admin2@12345" --data-urlencode "password2=Admin2@12345" --data-urlencode "is_active=1"
+expect "second admin created" bash -c "[[ '$CODE' == 303 && '$LOC' == *r=users ]]"
+req GET "/index.php?r=users"; T=$(csrf)
+req POST "/index.php?r=users/toggle&id=1" --data-urlencode "_csrf=$T"
+req GET "/index.php?r=users"
+expect "admin cannot deactivate own account" has 'نمی‌توانید حساب خودتان'
+
+echo "== v2: coach has no finance access"
+req GET "/index.php?r=coaches/form"; T=$(csrf)
+req POST "/index.php?r=coaches/save" --data-urlencode "_csrf=$T" --data-urlencode "full_name=مربی آزمایشی" --data-urlencode "is_active=1" \
+  --data-urlencode "username=coach1" --data-urlencode "password=Coach@12345" --data-urlencode "login_active=1"
+CJAR="$WORK/coach.txt"; MAINJAR="$JAR"; JAR="$CJAR"
+req GET "/index.php?r=auth/login"; T=$(csrf)
+req POST "/index.php?r=auth/login" --data-urlencode "_csrf=$T" --data-urlencode "username=coach1" --data-urlencode "password=Coach@12345"
+expect "coach logs in" bash -c "[[ '$CODE' == 303 && '$LOC' == *r=dashboard ]]"
+for r in finance finance/payments "finance/receipt&id=1" reports "reports/csv&type=payments" users settings; do
+  req GET "/index.php?r=$r"
+  expect "coach GET $r -> 403" test "$CODE" = 403
+done
+req GET "/index.php?r=dashboard"; T=$(csrf)
+req POST "/index.php?r=finance/payment" --data-urlencode "_csrf=$T" --data-urlencode "athlete_id=$A0" --data-urlencode "amount=1000" --data-urlencode "method=cash"
+expect "coach POST finance/payment -> 403" test "$CODE" = 403
+expect "coach dashboard shows no money" bash -c "! grep -q 'kpi-value.*تومان' '$OUT'"
+JAR="$MAINJAR"
+
+echo "== v1 -> v2 upgrade (migration runner)"
+V1P="up$(date +%s)_"
+APP1="$DOC/old"; mkdir -p "$APP1" && unzip -q "$WORK/gym.zip" -d "$APP1"
+php tests/fixtures/seed_v1.php "$DB_HOST" "$DB_PORT" "$DB_NAME" "$DB_USER" "$DB_PASS" "$V1P" >/dev/null || fail "seed v1 install"
+cat > "$APP1/config/config.php" <<PHPCFG
+<?php
+return ['db' => ['host' => '$DB_HOST', 'port' => $DB_PORT, 'name' => '$DB_NAME', 'user' => '$DB_USER', 'pass' => '$DB_PASS', 'prefix' => '$V1P'],
+  'app' => ['name' => 'باشگاه قدیمی', 'timezone' => 'Asia/Tehran', 'key' => 'test'], 'installed_at' => '2026-01-01 00:00:00', 'version' => '1.0.0'];
+PHPCFG
+echo "installed" > "$APP1/storage/install.lock"
+OLDBASE="$BASE"; BASE="http://127.0.0.1:$PORT/old"; JAR="$WORK/up.txt"
+q() { php tests/fixtures/seed_v1.php "$DB_HOST" "$DB_PORT" "$DB_NAME" "$DB_USER" "$DB_PASS" "$V1P" --sql "$1"; }
+req GET "/index.php?r=auth/login"; T=$(csrf)
+req POST "/index.php?r=auth/login" --data-urlencode "_csrf=$T" --data-urlencode "username=admin" --data-urlencode "password=Admin@12345"
+req GET "/index.php?r=dashboard"
+expect "v1 install: admin is sent to the upgrade screen" bash -c "[[ '$CODE' == 303 && '$LOC' == *r=system/upgrade ]]"
+req GET "/index.php?r=system/upgrade"
+expect "upgrade screen shows pending version 1 -> 2" bash -c "[[ '$CODE' == 200 ]] && grep -q 'اجرای به‌روزرسانی' '$OUT'"
+T=$(csrf)
+req POST "/index.php?r=system/migrate" --data-urlencode "_csrf=$T"
+expect "one-click migration redirects to dashboard" bash -c "[[ '$CODE' == 303 && '$LOC' == *r=dashboard ]]"
+expect "schema_version = 2 after upgrade" test "$(q "SELECT v FROM {p}settings WHERE k='schema_version'")" = 2
+req GET "/index.php?r=dashboard"
+expect "dashboard works after upgrade" bash -c "[[ '$CODE' == 200 ]] && grep -q 'kpi-strip' '$OUT'"
+expect "v1 data kept (athlete still listed)" bash -c "curl -s -b '$JAR' '$BASE/index.php?r=athletes' | grep -q 'مهدی قدیمی'"
+expect "no back-dated tuition for pre-upgrade cycles" test "$(q "SELECT COUNT(*) FROM {p}charges")" = 0
+# Idempotency: pretend the step never finished and run it again over the upgraded schema.
+q "UPDATE {p}settings SET v='1' WHERE k='schema_version'" >/dev/null
+req GET "/index.php?r=system/upgrade"; T=$(csrf)
+req POST "/index.php?r=system/migrate" --data-urlencode "_csrf=$T"
+expect "re-running the migration is idempotent" bash -c "[[ '$CODE' == 303 && '$LOC' == *r=dashboard ]] && [[ \$(php tests/fixtures/seed_v1.php '$DB_HOST' '$DB_PORT' '$DB_NAME' '$DB_USER' '$DB_PASS' '$V1P' --sql \"SELECT v FROM {p}settings WHERE k='schema_version'\") == 2 ]]"
+php tests/fixtures/seed_v1.php "$DB_HOST" "$DB_PORT" "$DB_NAME" "$DB_USER" "$DB_PASS" "$DB_PREFIX" --columns > "$WORK/schema-fresh.txt"
+php tests/fixtures/seed_v1.php "$DB_HOST" "$DB_PORT" "$DB_NAME" "$DB_USER" "$DB_PASS" "$V1P" --columns > "$WORK/schema-upgraded.txt"
+if diff -u "$WORK/schema-fresh.txt" "$WORK/schema-upgraded.txt" > "$WORK/schema.diff"; then pass "upgraded schema == fresh v2 schema ($(wc -l < "$WORK/schema-fresh.txt") columns+indexes)"; else fail "upgraded schema == fresh v2 schema"; head -30 "$WORK/schema.diff"; fi
+BASE="$OLDBASE"; JAR="$MAINJAR"
+
 echo "== PHP errors"
 sleep 0.3
 ERRS=$(cat "$APP/storage/logs/php-error.log" "$WORK/php-server-errors.log" 2>/dev/null; grep -E 'PHP (Fatal|Parse|Warning|Notice|Deprecated)' "$WORK/server.log")
