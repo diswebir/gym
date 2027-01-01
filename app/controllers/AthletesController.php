@@ -19,7 +19,10 @@ final class AthletesController
             $where[] = "a.id IN (SELECT e.athlete_id FROM {enrollments} e JOIN {classes} c ON c.id = e.class_id WHERE e.status = 'active' AND c.coach_id = :coach)";
             $params['coach'] = Auth::coachId();
         }
-        if ($status === 'active') {
+        if ($status === 'debtors' && $admin) {
+            $where[] = "(COALESCE((SELECT SUM(c.amount - c.discount) FROM {charges} c WHERE c.athlete_id = a.id AND c.status = 'open'), 0)
+                       - COALESCE((SELECT SUM(p.amount) FROM {payments} p WHERE p.athlete_id = a.id AND p.status = 'ok'), 0)) > 0";
+        } elseif ($status === 'active') {
             $where[] = 'a.is_active = 1';
         } elseif ($status === 'inactive') {
             $where[] = 'a.is_active = 0';
@@ -48,8 +51,9 @@ final class AthletesController
              FROM {athletes} a WHERE $w ORDER BY a.last_name, a.first_name LIMIT :lim OFFSET :off",
             $params
         );
+        $balances = $admin ? Ledger::balances(array_column($athletes, 'id')) : [];
         view('athletes/index', [
-            'title' => t('nav.athletes'), 'nav' => 'athletes', 'athletes' => $athletes, 'admin' => $admin,
+            'title' => t('nav.athletes'), 'nav' => 'athletes', 'athletes' => $athletes, 'admin' => $admin, 'balances' => $balances,
             'q' => $q, 'status' => $status, 'sportId' => $sportId, 'page' => $page, 'pages' => $pages, 'total' => $total,
             'sports' => DB::all('SELECT id, name FROM {sports} ORDER BY name'),
         ]);
@@ -116,6 +120,11 @@ final class AthletesController
             }
         }
 
+        $admin = Auth::isAdmin();
+        $tab = ($admin && get_str('tab', 10) === 'finance') ? 'finance' : 'overview';
+        $finance = $admin ? Ledger::statement($id) : null;
+        $activeEnrollments = array_values(array_filter($enrollments, static fn($x) => $x['status'] === 'active'));
+
         $metricNames = array_column(DB::all(
             'SELECT DISTINCT metric_name FROM {assessments} WHERE metric_name IS NOT NULL ORDER BY metric_name LIMIT 50'
         ), 'metric_name');
@@ -123,12 +132,18 @@ final class AthletesController
         view('athletes/show', [
             'title' => $a['first_name'] . ' ' . $a['last_name'], 'nav' => 'athletes', 'a' => $a,
             'sports' => $sports, 'enrollments' => $enrollments, 'assessments' => $assessments,
-            'timeline' => $timeline, 'series' => $series, 'attStats' => $attStats, 'admin' => Auth::isAdmin(),
+            'timeline' => $timeline, 'series' => $series, 'attStats' => $attStats, 'admin' => $admin,
+            'tab' => $tab, 'finance' => $finance, 'activeEnrollments' => $activeEnrollments,
+            'finErrors' => $tab === 'finance' ? ($_SESSION['_fin_errors'] ?? []) : [],
+            'finOld' => $tab === 'finance' ? ($_SESSION['_fin_old'] ?? []) : [],
             'allSports' => DB::all('SELECT id, name FROM {sports} WHERE is_active = 1 ORDER BY name'),
             'metricNames' => $metricNames, 'errors' => $_SESSION['_progress_errors'] ?? [],
             'old' => $_SESSION['_progress_old'] ?? [],
         ]);
         unset($_SESSION['_progress_errors'], $_SESSION['_progress_old']);
+        if ($tab === 'finance') {
+            unset($_SESSION['_fin_errors'], $_SESSION['_fin_old']);
+        }
     }
 
     public function form(): void
@@ -216,6 +231,7 @@ final class AthletesController
         } else {
             $data['created_at'] = now_sql();
             $id = DB::insert('athletes', $data);
+            Activity::log('athlete.create', 'ورزشکار «' . $data['first_name'] . ' ' . $data['last_name'] . '» ثبت شد', 'athletes/show', $id);
             flash('success', t('flash.created'));
         }
         redirect('athletes/show', ['id' => $id]);
@@ -225,8 +241,14 @@ final class AthletesController
     {
         require_post();
         $id = get_int('id');
-        $a = DB::one('SELECT photo FROM {athletes} WHERE id = ?', [$id]) ?? abort(404);
+        $a = DB::one('SELECT photo, first_name, last_name FROM {athletes} WHERE id = ?', [$id]) ?? abort(404);
+        // Payment history is financial record: an athlete who has paid can only be deactivated.
+        if ((int)DB::value('SELECT COUNT(*) FROM {payments} WHERE athlete_id = ?', [$id]) > 0) {
+            flash('error', 'این ورزشکار سابقه پرداخت دارد و برای حفظ سوابق مالی حذف نمی‌شود؛ آن را غیرفعال کنید.');
+            redirect('athletes/show', ['id' => $id]);
+        }
         DB::run('DELETE FROM {athletes} WHERE id = ?', [$id]);
+        Activity::log('athlete.delete', 'ورزشکار «' . $a['first_name'] . ' ' . $a['last_name'] . '» حذف شد');
         Upload::delete($a['photo']);
         flash('success', t('flash.deleted'));
         redirect('athletes');

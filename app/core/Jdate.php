@@ -128,4 +128,58 @@ final class Jdate
         $w = (int)date('w', strtotime($sqlDate)); // 0=Sunday
         return ($w + 1) % 7;
     }
+
+    public static function isLeap(int $jy): bool
+    {
+        return self::toSql(sprintf('%04d/12/30', $jy)) !== null;
+    }
+
+    public static function monthLength(int $jy, int $jm): int
+    {
+        if ($jm <= 6) {
+            return 31;
+        }
+        if ($jm <= 11) {
+            return 30;
+        }
+        return self::isLeap($jy) ? 30 : 29;
+    }
+
+    /** @return int[] [jy, jm, jd] for a Gregorian 'Y-m-d' */
+    public static function parts(string $sqlDate): array
+    {
+        return array_map('intval', explode('/', self::fromSql($sqlDate)));
+    }
+
+    /**
+     * Add whole Jalali months to a date, keeping the day of month of $anchorDay (clamped to the
+     * month length): 31 Shahrivar + 1 month -> 30 Mehr. Returns Gregorian 'Y-m-d'.
+     */
+    public static function addMonths(string $sqlDate, int $months, ?int $anchorDay = null): string
+    {
+        [$jy, $jm, $jd] = self::parts($sqlDate);
+        $jd = $anchorDay ?? $jd;
+        $idx = ($jy * 12 + ($jm - 1)) + $months;
+        $ny = intdiv($idx, 12);
+        $nm = $idx % 12 + 1;
+        $nd = min($jd, self::monthLength($ny, $nm));
+        [$gy, $gm, $gd] = self::toGregorian($ny, $nm, $nd);
+        return sprintf('%04d-%02d-%02d', $gy, $gm, $gd);
+    }
+
+    /** First and last Gregorian day of the Jalali month containing $sqlDate. @return string[] */
+    public static function monthBounds(string $sqlDate): array
+    {
+        [$jy, $jm] = self::parts($sqlDate);
+        $a = self::toGregorian($jy, $jm, 1);
+        $b = self::toGregorian($jy, $jm, self::monthLength($jy, $jm));
+        return [sprintf('%04d-%02d-%02d', ...$a), sprintf('%04d-%02d-%02d', ...$b)];
+    }
+
+    /** "دی ۱۴۰۵" style label (Latin digits) for the Jalali month of a date. */
+    public static function monthLabel(string $sqlDate): string
+    {
+        [$jy, $jm] = self::parts($sqlDate);
+        return self::MONTHS[$jm] . ' ' . $jy;
+    }
 }

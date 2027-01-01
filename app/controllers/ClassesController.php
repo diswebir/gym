@@ -138,19 +138,20 @@ final class ClassesController
                 $errors['capacity'] = 'ظرفیت نمی‌تواند کمتر از تعداد ثبت‌نام‌های فعال (' . fa($enrolled) . ') باشد.';
             }
         }
-        if ($data['fee'] !== '' && (!ctype_digit($data['fee']) || strlen($data['fee']) > 9)) {
+        $feeToman = $data['fee'] === '' ? null : parse_amount($data['fee']);
+        if ($data['fee'] !== '' && $feeToman === null) {
             $errors['fee'] = t('v.number');
         }
-        if (!in_array($data['fee_period'], ['session', 'monthly', 'term'], true)) {
+        if (!in_array($data['fee_period'], ['session', 'monthly', 'term', 'once'], true)) {
             $data['fee_period'] = 'monthly';
         }
         if ($errors) {
-            $this->render(array_merge($data, ['id' => $id]), $errors);
+            $this->render(array_merge($data, ['id' => $id, 'fee' => $feeToman]), $errors);
             return;
         }
         $data['coach_id'] = $data['coach_id'] ?: null;
         $data['capacity'] = (int)$data['capacity'];
-        $data['fee'] = $data['fee'] === '' ? null : (int)$data['fee'];
+        $data['fee'] = $feeToman;
         $data['fee_period'] = $data['fee'] === null ? null : $data['fee_period'];
         $data['location'] = $data['location'] ?: null;
         $data['notes'] = $data['notes'] ?: null;
@@ -162,6 +163,7 @@ final class ClassesController
         } else {
             $data['created_at'] = now_sql();
             $id = DB::insert('classes', $data);
+            Activity::log('class.create', 'کلاس «' . $data['title'] . '» ساخته شد', 'classes/show', $id);
             flash('success', t('flash.created'));
         }
         redirect('classes/show', ['id' => $id]);
@@ -171,7 +173,8 @@ final class ClassesController
     {
         require_post();
         $id = get_int('id');
-        if ((int)DB::value('SELECT COUNT(*) FROM {enrollments} WHERE class_id = ?', [$id]) > 0) {
+        if ((int)DB::value('SELECT COUNT(*) FROM {enrollments} WHERE class_id = ?', [$id]) > 0
+            || (int)DB::value('SELECT COUNT(*) FROM {charges} WHERE class_id = ?', [$id]) > 0) {
             flash('error', 'این کلاس سابقه ثبت‌نام دارد؛ به جای حذف، آن را غیرفعال کنید.');
             redirect('classes/show', ['id' => $id]);
         }

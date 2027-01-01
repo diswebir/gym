@@ -47,6 +47,7 @@ final class EnrollmentsController
         $classId = (int)post_num('class_id');
         $startJ = post_num('start_j');
         $endJ = post_num('end_j');
+        $pctRaw = post_num('discount_pct');
         $back = post_str('back', 20) === 'class' ? ['classes/show', ['id' => $classId]] : ['enrollments', []];
 
         $errors = [];
@@ -69,16 +70,24 @@ final class EnrollmentsController
                 $errors['end_j'] = t('v.date_order');
             }
         }
+        $pct = 0;
+        if ($pctRaw !== '') {
+            if (!ctype_digit($pctRaw) || (int)$pctRaw > 100) {
+                $errors['discount_pct'] = t('v.pct');
+            } else {
+                $pct = (int)$pctRaw;
+            }
+        }
         if ($errors) {
             $_SESSION['_enr_errors'] = $errors;
-            $_SESSION['_enr_old'] = ['athlete_id' => $athleteId, 'class_id' => $classId, 'start_j' => $startJ, 'end_j' => $endJ];
+            $_SESSION['_enr_old'] = ['athlete_id' => $athleteId, 'class_id' => $classId, 'start_j' => $startJ, 'end_j' => $endJ, 'discount_pct' => $pctRaw];
             flash('error', t('v.form'));
             redirect($back[0], $back[1]);
         }
 
         // Capacity is enforced inside a transaction with the class row locked,
         // so two simultaneous enrollments cannot both take the last seat.
-        $result = DB::transaction(function () use ($athleteId, $classId, $start, $end) {
+        $result = DB::transaction(function () use ($athleteId, $classId, $start, $end, $pct) {
             $cap = (int)DB::value('SELECT capacity FROM {classes} WHERE id = ? FOR UPDATE', [$classId]);
             if ((int)DB::value("SELECT COUNT(*) FROM {enrollments} WHERE class_id = ? AND athlete_id = ? AND status = 'active'", [$classId, $athleteId]) > 0) {
                 return 'dup';
@@ -87,18 +96,21 @@ final class EnrollmentsController
             if ($active >= $cap) {
                 return 'full';
             }
-            DB::insert('enrollments', [
+            return DB::insert('enrollments', [
                 'athlete_id' => $athleteId, 'class_id' => $classId, 'start_date' => $start, 'end_date' => $end,
-                'status' => 'active', 'created_by' => Auth::id(), 'created_at' => now_sql(),
+                'status' => 'active', 'discount_pct' => $pct, 'created_by' => Auth::id(), 'created_at' => now_sql(),
             ]);
-            return 'ok';
         });
         if ($result === 'full') {
             flash('error', t('flash.class_full'));
         } elseif ($result === 'dup') {
             flash('error', t('flash.already_enrolled'));
         } else {
-            flash('success', 'ثبت‌نام انجام شد.');
+            // Issue the tuition that is already due for this enrollment (first month / term fee).
+            $n = Ledger::generateDue($athleteId, (int)$result);
+            $names = DB::one('SELECT a.first_name, a.last_name, c.title FROM {athletes} a, {classes} c WHERE a.id = ? AND c.id = ?', [$athleteId, $classId]);
+            Activity::log('enrollment.create', ($names['first_name'] ?? '') . ' ' . ($names['last_name'] ?? '') . ' در «' . ($names['title'] ?? '') . '» ثبت‌نام شد', 'athletes/show', $athleteId);
+            flash('success', 'ثبت‌نام انجام شد.' . ($n ? ' صورتحساب شهریه صادر شد.' : ''));
         }
         redirect($back[0], $back[1]);
     }

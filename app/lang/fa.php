@@ -11,6 +11,10 @@ return [
     'nav.coaches'     => 'مربیان',
     'nav.attendance'  => 'حضور و غیاب',
     'nav.account'     => 'حساب کاربری',
+    'nav.finance'     => 'شهریه و پرداخت',
+    'nav.reports'     => 'گزارش‌ها',
+    'nav.users'       => 'مدیران سامانه',
+    'nav.settings'    => 'تنظیمات',
     'nav.logout'      => 'خروج',
 
     // Roles
@@ -31,6 +35,7 @@ return [
     'fee.session' => 'هر جلسه',
     'fee.monthly' => 'ماهانه',
     'fee.term'    => 'هر دوره',
+    'fee.once'    => 'یک‌بار (ثبت‌نام)',
 
     // Enrollment status
     'enr.active'    => 'فعال',
@@ -42,6 +47,22 @@ return [
     'att.late'    => 'با تأخیر',
     'att.absent'  => 'غایب',
     'att.excused' => 'غیبت موجه',
+
+    // Finance
+    'pay.cash'     => 'نقدی',
+    'pay.card'     => 'کارت‌خوان',
+    'pay.transfer' => 'کارت‌به‌کارت / حواله',
+    'pay.other'    => 'سایر',
+    'charge.tuition' => 'شهریه',
+    'charge.manual'  => 'دستی',
+    'state.paid'    => 'پرداخت‌شده',
+    'state.partial' => 'پرداخت ناقص',
+    'state.unpaid'  => 'پرداخت‌نشده',
+    'state.overdue' => 'معوق',
+    'state.void'    => 'باطل‌شده',
+    'v.amount'      => 'مبلغ معتبر وارد کنید (فقط عدد، بزرگ‌تر از صفر).',
+    'v.discount'    => 'تخفیف نمی‌تواند بیشتر از مبلغ باشد.',
+    'v.pct'         => 'درصد باید بین ۰ تا ۱۰۰ باشد.',
 
     // Generic
     'status.active'   => 'فعال',

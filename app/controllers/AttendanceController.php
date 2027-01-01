@@ -55,6 +55,9 @@ final class AttendanceController
                     $n++;
                 }
             });
+            if ($class['fee_period'] === 'session' && (int)$class['fee'] > 0) {
+                $this->syncSessionCharges($classId, $date, $sent, $allowed);
+            }
             flash('success', 'حضور و غیاب ' . fa($n) . ' نفر ثبت شد.');
             redirect('attendance', ['class' => $classId, 'date' => Jdate::fromSql($date)]);
         }
@@ -66,5 +69,30 @@ final class AttendanceController
             'prevDate' => date('Y-m-d', strtotime($date . ' -1 day')),
             'nextDate' => $date < today_sql() ? date('Y-m-d', strtotime($date . ' +1 day')) : null,
         ]);
+    }
+
+    /**
+     * Per-session tuition follows attendance: present/late creates (or re-opens) the session
+     * charge, absent/excused voids it. Runs with system authority: a coach taking attendance
+     * never sees or edits money, the ledger just stays consistent.
+     */
+    private function syncSessionCharges(int $classId, string $date, array $sent, array $allowed): void
+    {
+        foreach ($allowed as $aid) {
+            $st = $sent[$aid] ?? '';
+            if (!is_string($st) || !in_array($st, self::STATUSES, true)) {
+                continue;
+            }
+            $billable = in_array($st, ['present', 'late'], true);
+            DB::run(
+                "UPDATE {charges} SET status = ?, voided_by = ?, voided_at = ?
+                 WHERE class_id = ? AND athlete_id = ? AND period_start = ? AND kind = 'tuition' AND status = ?",
+                $billable ? ['open', null, null, $classId, (int)$aid, $date, 'void'] : ['void', Auth::id(), now_sql(), $classId, (int)$aid, $date, 'open']
+            );
+            if ($billable) {
+                Ledger::generateDue((int)$aid);
+            }
+            Ledger::reallocate((int)$aid);
+        }
     }
 }

@@ -55,7 +55,39 @@ final class DashboardController
             $params
         );
 
+        // Attendance trend: last 14 days, present(+late) vs recorded, in the same scope.
+        $from = date('Y-m-d', strtotime('-13 days'));
+        $attRows = DB::all(
+            "SELECT t.session_date, SUM(t.status IN ('present','late')) AS present, COUNT(*) AS total
+             FROM {attendance} t JOIN {classes} c ON c.id = t.class_id
+             WHERE t.session_date >= :from" . $classScope . ' GROUP BY t.session_date',
+            array_merge($params, ['from' => $from])
+        );
+        $attMap = [];
+        foreach ($attRows as $r) {
+            $attMap[$r['session_date']] = [(int)$r['present'], (int)$r['total']];
+        }
+        $attTrend = [];
+        $attPresent = 0;
+        $attTotal = 0;
+        for ($i = 13; $i >= 0; $i--) {
+            $d = date('Y-m-d', strtotime("-$i days"));
+            [$pr, $tot] = $attMap[$d] ?? [0, 0];
+            $attTrend[] = [$d, $pr, $tot];
+            $attPresent += $pr;
+            $attTotal += $tot;
+        }
+
+        $finance = null;
+        if ($admin) {
+            $finance = Ledger::kpis();
+            $finance['debtors'] = Ledger::debtors(5);
+            $finance['daily'] = Ledger::dailyIncome(30);
+        }
+
         view('dashboard/index', [
+            'attTrend' => $attTrend, 'attRate' => $attTotal ? (int)round($attPresent * 100 / $attTotal) : null,
+            'finance' => $finance, 'activity' => $admin ? Activity::recent(7) : [],
             'title' => t('nav.dashboard'),
             'nav' => 'dashboard',
             'stats' => $stats,
