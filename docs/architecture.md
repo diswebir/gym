@@ -1,4 +1,4 @@
-# Architecture notes (v2)
+# Architecture notes (v3)
 
 ## Context
 A single neighbourhood club, one admin (owner) and a handful of coaches. Must run on
@@ -66,9 +66,25 @@ Records are voided, never deleted; an athlete with payments can't be deleted (FK
 **Consequences:** + simple mental model ("balance = billed − paid"), deterministic, re-runnable;
 + no cron needed. − reallocation is O(charges+payments) per athlete per change (fine for a club);
 − income per class is "allocated" income, credit shows separately as prepayment.
-**Roles:** coaches have **no** finance access (router gate `admin` on every finance route; finance
-widgets rendered only for admins). Chosen as the safe default; granting read-only would need a new
-`canSeeFinance` check and scoped queries.
+**Roles (v2):** coaches had **no** finance access (router gate `admin` on every finance route).
+**Amended in v3 (Reza's decision, 2027-01-01):** coaches may **see, read-only,** the balance, overdue
+amount and list of unpaid charges of **their own athletes** (athletes actively enrolled in one of their
+classes). Enforcement is per record on the server: `Auth::canSeeAthleteFinance($id)` = admin or
+`canAccessAthlete($id)` (the same object check as the profile itself, ADR-003); the controller strips the
+statement down to `balance`, `overdue` and unpaid charges before it reaches the coach view (payments,
+receipts, settled/void charges never leave the server); `Ledger::debtors($limit, $coachId)` scopes the
+coach dashboard list in SQL. Everything that writes money (payments, charges, voids), receipts, reports,
+income totals, club KPIs and other athletes stay admin-only (router gate `admin` unchanged → 403).
+Covered by IDOR tests (other athlete's finance tab → 403, finance/void, charge-void POST → 403).
+
+**v3 ledger adjustments.** Only *adjustable* charges are ever rewritten automatically: open tuition
+charges of the current or an upcoming period (`COALESCE(period_end, due_date) >= today`) that are not
+fully paid. Because allocations are derived (FIFO), re-pricing or voiding such a charge just re-flows
+the athlete's payments; settled and past charges are history and never touched. Enrollment date edits
+void cycles that no longer exist under the new dates with a system reason (`خودکار: …`) and generate the
+new ones; `generateDue`'s `ON DUPLICATE KEY` re-opens a cycle only if the *system* voided it (a person's
+void is final), so editing dates back and forth never duplicates a cycle. Voids by a person require a
+reason (`charges.void_reason`, `payments.void_reason`), which is also written to the activity log.
 
 ## ADR-009: Web-triggered, idempotent schema migrations (v2)
 **Context:** Owners upgrade by extracting a new zip over the old one; no shell, no CLI.
@@ -87,6 +103,69 @@ KPIs as one divided surface, borders for structure and shadows only for floating
 progressive enhancement (toasts, modal confirm via `<dialog>`, busy buttons, Jalali date picker,
 chart tooltips); every page works without it. CSP stays `script-src 'self'; style-src 'self'`:
 no inline code, no `style` attributes — bars/progress are SVG geometry, tooltips position via CSSOM.
+
+## ADR-011: SMS as pluggable drivers, logged, never blocking (v3)
+**Context:** Clubs want debt reminders and receipts by SMS; Iranian providers differ (Kavenegar,
+IPPanel/FarazSMS, MeliPayamak), hosting has no queue or cron, and tests must never send.
+**Decision:** `SmsDriver` interface with one class per provider over cURL REST (fixed HTTPS endpoints:
+`api.kavenegar.com/v1/{key}/sms/send.json`, `edge.ippanel.com/v1/api/send`,
+`console.melipayamak.com/api/send/simple/{token}`) plus `LogSmsDriver`. Every attempt (including
+validation failures) is a row in `sms_log` with status `sent | failed | logged` and the provider's
+reference or error. Sending is synchronous with short timeouts and wrapped so it never breaks the action
+that triggered it. The API key is encrypted with the install key (`Crypto`, sodium secretbox or
+AES-256-GCM) and never rendered. Defaults after install/upgrade: log driver, all triggers off.
+`GYM_SMS_FORCE_LOG=1` (env) forces the log driver regardless of settings; CI and all test suites use it,
+and driver request/response handling is unit-tested with a fake transport (`SmsHttp::$transport`).
+Automatic debt reminders run on the first admin request of the day (no cron), under a `GET_LOCK`,
+capped at 30 per run, throttled per athlete (`sms_debt_interval_days`), stopping after 3 consecutive
+failures. **Trade-off:** a slow provider delays the admin's first page of the day (bounded by cap ×
+timeout); templates are free text (no provider "pattern" APIs) — acceptable for service lines.
+
+## ADR-012: Athlete portal as a separate identity, not a user role (v3)
+**Context:** Athletes need read-only access to their own data; the staff app is built around `users`
+with admin/coach roles and object checks for coaches.
+**Decision:** athletes sign in against `athlete_accounts` (1:1 with `athletes`) and their session holds
+`pid`, never `uid`. Staff routes only consult `uid` (`Auth::user()`), portal routes (`access =
+athlete|pguest` in the router) only `pid` (`PortalAuth::athlete()`); signing in as one clears the other,
+so no athlete session can satisfy a staff check and no new role has to be threaded through every staff
+query. Portal controllers never read an athlete id from the request; the one object id they accept
+(receipt) is matched with `AND athlete_id = :me` (not found otherwise). Login by national code or mobile;
+siblings sharing a mobile are disambiguated by password. Passwords bcrypt; invite codes are 8 chars from
+a 31-symbol alphabet, stored as SHA-256, one-time, 7-day expiry; lockout shares `login_attempts` with a
+`p:` key prefix. Disabling an account ends live sessions on the next request.
+**Trade-off:** two auth code paths (small, tested); athletes cannot self-reset a password without the
+club (deliberate: no email/SMS OTP infrastructure assumed).
+
+## ADR-013: Backup/restore in pure PHP with a strict restore grammar (v3)
+**Context:** owners have no shell; phpMyAdmin exports are error-prone; a restore upload is a powerful
+input (it can replace everything).
+**Decision:** `Backup::dump()` writes only this app's tables (known names + prefix) as plain SQL with
+ONE statement per line (CREATE TABLE collapsed; values via `PDO::quote`, which escapes newlines), framed
+by a header (`-- gym-backup v1`, app version, schema version, prefix) and an `-- end` trailer; gzip when
+zlib is present. `inspect()` validates the whole file before anything is touched: magic, header, trailer
+(truncation), schema ≤ LATEST, and every statement must be `SET NAMES/FOREIGN_KEY_CHECKS`, or `DROP TABLE
+IF EXISTS|CREATE TABLE|INSERT INTO` on one of this app's tables under the backup's prefix. Execution uses
+a dedicated connection with `MYSQL_ATTR_MULTI_STATEMENTS = false`, so a line can never smuggle a second
+statement (tested). Before restoring, a safety dump goes to `storage/backups/` (last 5 kept); if the
+restore fails, the safety dump is restored automatically. A different table prefix is rewritten in
+identifiers only. After restore the admin is signed out (the users table was replaced); an older schema
+version triggers the normal upgrade flow (ADR-009).
+**Trade-off:** MySQL DDL auto-commits, so restore is not atomic — mitigated by the automatic rollback
+from the safety dump; very large databases are bounded by PHP time/memory limits (fine for a club).
+
+## ADR-014: Weekly schedule and session cancellations (v3)
+**Decision:** the schedule is computed from `classes.days_mask` (no per-session table); exceptions live
+in `session_cancellations` (`class_id` NULL = club-wide holiday). A cancelled session: attendance cannot
+be recorded and existing attendance for that date is removed, per-session tuition is not generated
+(`Ledger::cycles` excludes cancelled dates) and existing session charges are auto-voided, dashboard and
+portal show it as cancelled, optional SMS to the class. Monthly/term fees are **not** prorated (the club
+decides refunds manually). The grid is CSS Grid with 15-minute rows and four lane columns per day for
+overlaps; because the CSP forbids `style` attributes, placement uses generated utility classes
+(`gcN/gsN/grN/ghN`). Under 860px the grid becomes a day-by-day agenda.
+**Also in v3:** global search (`search`, JSON for live suggestions, same data scope as the lists), audit
+log screen over `activity_log` (now with IP), Jalali birthdays on the dashboard, printable ID card with a
+QR code (bundled MIT generator, inline SVG) whose link carries an HMAC tag and opens an attendance
+quick-check that still requires a staff session and the coach's class scope.
 
 ## Threat model (STRIDE summary)
 | Threat | Mitigation |
@@ -107,3 +186,10 @@ no inline code, no `style` attributes — bars/progress are SVG geometry, toolti
 | Info disclosure: finance to coaches | no finance routes for coaches (403), no balances rendered on coach screens |
 | Injection: CSV export | cells starting with `= + - @ TAB CR` are prefixed with `'`; attachment with `default-src 'none'` CSP |
 | Elevation: admin lockout | cannot deactivate yourself or the last active admin |
+| Info disclosure: finance to coaches (v3) | read-only, own athletes only (`canSeeAthleteFinance` per record), data stripped server-side, every write/report route still admin-gated; IDOR tests |
+| Spoofing / IDOR: athlete portal (v3) | separate session identity (`pid`), no athlete id from requests, receipt ownership in the WHERE clause, lockout, hashed one-time invites, disable ends sessions |
+| Tampering: backup restore (v3) | admin + CSRF + typed confirmation, whole-file grammar check (app tables only, one statement per line, trailer), multi-statements off, safety dump + automatic rollback |
+| Info disclosure: SMS API key (v3) | encrypted at rest with the install key (AEAD), never rendered, fixed provider hosts (no SSRF), HTTPS only |
+| Spam / cost: SMS (v3) | admin-only triggers, per-athlete throttle, per-run cap, log driver by default, env kill switch for test servers |
+| Forgery: QR check-in link (v3) | HMAC tag (install key) + staff session + coach class scope |
+| Injection: CSV import (v3) | size/row caps, parsed as data only, every field validated (national code checksum, mobile, Jalali date), preview token bound to the session |
