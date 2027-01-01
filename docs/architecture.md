@@ -1,4 +1,4 @@
-# Architecture notes (v1)
+# Architecture notes (v2)
 
 ## Context
 A single neighbourhood club, one admin (owner) and a handful of coaches. Must run on
@@ -47,6 +47,47 @@ second language is requested.
 No JS library or CDN; CSP stays `script-src 'self'` with no inline code. Time axis runs
 right-to-left (newest on the left) to match RTL reading.
 
+## ADR-008: Tuition & payments as an athlete-level ledger with FIFO allocation (v2)
+**Status:** Accepted
+**Context:** Clubs bill per enrollment (monthly / per session / per term / one-off) but athletes pay
+lump sums, partly, in cash, by POS or transfer. The owner needs: who owes what, what is overdue,
+income per month/sport/class, and printable receipts. Shared hosting, no queue/cron guaranteed.
+**Decision:** `charges` (debits; from enrollments or manual, with discount) and `payments` (credits)
+per athlete. `payment_allocations` is *derived*: after every change `Ledger::reallocate()` deletes
+and recomputes the athlete's allocation FIFO by due date, inside a transaction holding the athlete
+row lock. Charge state (paid/partial/unpaid/overdue) and per-class income come from allocations.
+Tuition generation is idempotent (`UNIQUE(enrollment_id, period_start)`, `ON DUPLICATE KEY`) and is
+triggered on enrollment, on attendance (per-session fee), once a day on the first signed-in
+request, and by a button. Amounts are whole Toman in signed INT (validated ≥ 0) to avoid unsigned
+arithmetic errors in SUMs. Rial is a display setting (x10), never stored.
+Back-billing guard: `settings.billing_start` (set to the install/upgrade date) — cycles that started
+earlier are never generated, so upgraded clubs don't get months of fake debt.
+Records are voided, never deleted; an athlete with payments can't be deleted (FK RESTRICT + app check).
+**Consequences:** + simple mental model ("balance = billed − paid"), deterministic, re-runnable;
++ no cron needed. − reallocation is O(charges+payments) per athlete per change (fine for a club);
+− income per class is "allocated" income, credit shows separately as prepayment.
+**Roles:** coaches have **no** finance access (router gate `admin` on every finance route; finance
+widgets rendered only for admins). Chosen as the safe default; granting read-only would need a new
+`canSeeFinance` check and scoped queries.
+
+## ADR-009: Web-triggered, idempotent schema migrations (v2)
+**Context:** Owners upgrade by extracting a new zip over the old one; no shell, no CLI.
+**Decision:** `Migrator` compares `settings.schema_version` with `Migrator::LATEST`. While an upgrade
+is pending, the front controller runs nothing against the old schema: admins are redirected to
+`system/upgrade` (one POST, CSRF-protected), coaches get a 503 maintenance page. Steps live in
+`database/migrations/NNN_*.php` and check `information_schema` before every change (MySQL DDL
+auto-commits, so a half-finished step must be safely re-runnable); the version is bumped after each
+step; a `GET_LOCK` prevents concurrent runs. `schema.sql` remains the full schema for new installs;
+CI installs v1 from a frozen copy (`tests/fixtures/schema-v1.sql`), upgrades it through the UI,
+re-runs the step, and diffs columns+indexes against a fresh install.
+
+## ADR-010: UI system v2, still dependency-free
+Design tokens in one stylesheet (logical properties, light/dark/system), one bold "today" band,
+KPIs as one divided surface, borders for structure and shadows only for floating layers. JS is
+progressive enhancement (toasts, modal confirm via `<dialog>`, busy buttons, Jalali date picker,
+chart tooltips); every page works without it. CSP stays `script-src 'self'; style-src 'self'`:
+no inline code, no `style` attributes — bars/progress are SVG geometry, tooltips position via CSSOM.
+
 ## Threat model (STRIDE summary)
 | Threat | Mitigation |
 |---|---|
@@ -61,4 +102,8 @@ right-to-left (newest on the left) to match RTL reading.
 | Clickjacking | `X-Frame-Options: DENY`, `frame-ancestors 'none'` |
 | DoS (light) | lockout table pruned daily; pagination on athlete list |
 | Elevation of privilege | role gate in router + object checks; installer locked by `storage/install.lock` |
-| Repudiation | `recorded_by` on attendance/assessments, `created_by` on enrollments (no full audit log in v1) |
+| Repudiation | `recorded_by` on attendance/assessments/payments, `created_by` on enrollments/charges, `voided_by/at` on voids, `activity_log` for financial, user and settings actions |
+| Tampering: money | admin-only routes, amounts parsed server-side (digits only, max ~2e9), discount ≤ amount, payment date not in the future, card/transfer require a reference, voids instead of deletes |
+| Info disclosure: finance to coaches | no finance routes for coaches (403), no balances rendered on coach screens |
+| Injection: CSV export | cells starting with `= + - @ TAB CR` are prefixed with `'`; attachment with `default-src 'none'` CSP |
+| Elevation: admin lockout | cannot deactivate yourself or the last active admin |
