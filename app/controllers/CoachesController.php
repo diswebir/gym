@@ -18,11 +18,12 @@ final class CoachesController
     public function form(): void
     {
         $id = get_int('id');
-        $coach = ['id' => 0, 'full_name' => '', 'mobile' => '', 'national_code' => '', 'bio' => '', 'is_active' => 1,
+        $coach = ['id' => 0, 'full_name' => '', 'mobile' => '', 'national_code' => '', 'bio' => '', 'is_active' => 1, 'pay_mode' => 'none', 'pay_rate' => 0,
             'sport_ids' => [], 'username' => '', 'login_active' => 1, 'has_login' => false];
         if ($id) {
             $row = DB::one('SELECT * FROM {coaches} WHERE id = ?', [$id]) ?? abort(404);
             $coach = array_merge($coach, $row);
+            $coach['pay_rate_display'] = (int)$row['pay_rate'] === 0 ? '' : ($row['pay_mode'] === 'session' ? amount_fa((int)$row['pay_rate']) : (string)(int)$row['pay_rate']);
             $coach['sport_ids'] = array_map('intval', array_column(DB::all('SELECT sport_id FROM {coach_sports} WHERE coach_id = ?', [$id]), 'sport_id'));
             $u = DB::one('SELECT username, is_active FROM {users} WHERE coach_id = ?', [$id]);
             if ($u) {
@@ -51,7 +52,16 @@ final class CoachesController
             'national_code' => post_num('national_code'),
             'bio' => post_str('bio', 2000),
             'is_active' => isset($_POST['is_active']) ? 1 : 0,
+            'pay_mode' => in_array(post_str('pay_mode', 10), ['none', 'session', 'percent'], true) ? post_str('pay_mode', 10) : 'none',
         ];
+        $rateRaw = post_num('pay_rate');
+        if ($data['pay_mode'] === 'percent') {
+            $data['pay_rate'] = ctype_digit($rateRaw) ? (int)$rateRaw : -1;
+        } elseif ($data['pay_mode'] === 'session') {
+            $data['pay_rate'] = $rateRaw === '' ? -1 : (parse_amount($rateRaw) ?? -1);
+        } else {
+            $data['pay_rate'] = 0;
+        }
         $username = mb_strtolower(post_str('username', 60));
         $password = is_string($_POST['password'] ?? null) ? $_POST['password'] : '';
         $loginActive = isset($_POST['login_active']) ? 1 : 0;
@@ -70,6 +80,11 @@ final class CoachesController
                 $errors['national_code'] = t('v.ncode_taken');
             }
         }
+        if ($data['pay_mode'] === 'percent' && ($data['pay_rate'] < 0 || $data['pay_rate'] > 100)) {
+            $errors['pay_rate'] = 'درصد باید عددی بین ۰ تا ۱۰۰ باشد.';
+        } elseif ($data['pay_mode'] === 'session' && $data['pay_rate'] < 0) {
+            $errors['pay_rate'] = t('v.amount');
+        }
         // Optional login account for the coach.
         if ($username !== '') {
             if (!preg_match('/^[a-z0-9._-]{3,60}$/', $username)) {
@@ -82,7 +97,7 @@ final class CoachesController
             }
         }
         if ($errors) {
-            $this->render(array_merge($data, ['id' => $id, 'sport_ids' => $sportIds, 'username' => $username,
+            $this->render(array_merge($data, ['id' => $id, 'sport_ids' => $sportIds, 'username' => $username, 'pay_rate_display' => $rateRaw,
                 'login_active' => $loginActive, 'has_login' => (bool)$existingUser]), $errors);
             return;
         }

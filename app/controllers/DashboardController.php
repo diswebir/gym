@@ -84,6 +84,9 @@ final class DashboardController
             $finance = Ledger::kpis();
             $finance['debtors'] = Ledger::debtors(5);
             $finance['daily'] = Ledger::dailyIncome(30);
+            $finance['expiring'] = Membership::expiringSoon(6);
+            $finance['online_today'] = DB::one("SELECT COUNT(*) AS n, COALESCE(SUM(amount), 0) AS s FROM {gateway_transactions} WHERE status = 'paid' AND verified_at >= ?", [today_sql() . ' 00:00:00']);
+            $finance['checkins_today'] = (int)DB::value("SELECT COUNT(*) FROM {checkins} WHERE check_date = ? AND status = 'ok'", [today_sql()]);
         }
 
         if (!$admin && $coachId > 0) {

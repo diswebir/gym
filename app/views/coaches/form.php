@@ -39,6 +39,26 @@
   </section>
 
   <section class="panel stack">
+    <h2 class="section-title"><?= icon('payroll') ?>حق‌الزحمه</h2>
+    <p class="muted small">برای صورت‌حساب ماهانه در «تحلیل و حق‌الزحمه». جلسه برگزارشده = جلسه‌ای که حضور و غیاب آن ثبت شده است.</p>
+    <div class="row-2">
+      <div class="field">
+        <label for="pay_mode">روش محاسبه</label>
+        <select id="pay_mode" name="pay_mode">
+          <option value="none"<?= selected($coach['pay_mode'] ?? 'none', 'none') ?>>تعیین نشده</option>
+          <option value="session"<?= selected($coach['pay_mode'] ?? 'none', 'session') ?>>مبلغ ثابت به ازای هر جلسه</option>
+          <option value="percent"<?= selected($coach['pay_mode'] ?? 'none', 'percent') ?>>درصد از درآمد کلاس‌ها</option>
+        </select>
+      </div>
+      <div class="field">
+        <label for="pay_rate">نرخ (مبلغ هر جلسه به <?= e(currency_label()) ?>، یا درصد)</label>
+        <input id="pay_rate" name="pay_rate" type="text" inputmode="numeric" dir="ltr" maxlength="13" value="<?= e(fa((string)($coach['pay_rate_display'] ?? ''))) ?>"<?= aria_err($errors, 'pay_rate') ?>>
+        <?= field_error($errors, 'pay_rate') ?>
+      </div>
+    </div>
+  </section>
+
+  <section class="panel stack">
     <h2 class="section-title">حساب ورود مربی</h2>
     <p class="muted small">با این حساب، مربی فقط کلاس‌ها و ورزشکاران خودش را می‌بیند و می‌تواند حضور و غیاب و روند پیشرفت ثبت کند. برای نداشتن حساب، نام کاربری را خالی بگذارید.</p>
     <div class="field">

@@ -180,6 +180,27 @@ foreach ($attTrend as [$d, $pr, $tot]) {
 </div>
 <?php endif; ?>
 
+<?php if ($admin && $finance): ?>
+<div class="grid-2">
+  <section class="panel" aria-labelledby="exp-h">
+    <header class="panel-head"><h2 id="exp-h">اشتراک‌های رو به پایان <span class="panel-sub">۷ روز یا ۲ جلسه مانده</span></h2><a class="link" href="<?= e(url('plans')) ?>">اشتراک‌ها</a></header>
+    <?php if (!$finance['expiring']): ?><div class="empty-inline"><?= icon('ticket') ?><span>اشتراکی در آستانه پایان نیست.</span></div><?php else: ?>
+    <ul class="list"><?php foreach ($finance['expiring'] as $m): ?>
+      <li class="list-row"><a class="cell-person grow" href="<?= e(url('athletes/show', ['id' => $m['athlete_id'], 'tab' => 'plans'])) ?>"><span class="avatar avatar-sm" aria-hidden="true"><?= e(initials($m['first_name'])) ?></span><span><strong><?= e($m['first_name'] . ' ' . $m['last_name']) ?></strong><span class="cell-sub"><?= e($m['title']) ?> · تا <?= e(jdate_fa($m['end_date'])) ?></span></span></a>
+        <span class="badge badge-warn num"><?= $m['kind'] === 'sessions' && $m['remaining'] <= Membership::WARN_SESSIONS ? efa($m['remaining']) . ' جلسه' : efa($m['days_left']) . ' روز' ?></span></li>
+    <?php endforeach; ?></ul>
+    <?php endif; ?>
+  </section>
+  <section class="panel door-panel" aria-labelledby="door-h">
+    <header class="panel-head"><h2 id="door-h">امروز در پذیرش</h2><a class="btn btn-sm btn-accent" href="<?= e(url('kiosk')) ?>"><?= icon('scan') ?><span>کیوسک ورود</span></a></header>
+    <dl class="door-stats">
+      <div><dt>ورود ثبت‌شده</dt><dd class="num"><a href="<?= e(url('kiosk/today')) ?>"><?= efa($finance['checkins_today']) ?></a></dd></div>
+      <div><dt>پرداخت آنلاین</dt><dd class="num"><a href="<?= e(url('pay/transactions', ['status' => 'paid'])) ?>"><?= efa((int)$finance['online_today']['n']) ?></a><small><?= e(money((int)$finance['online_today']['s'])) ?></small></dd></div>
+    </dl>
+  </section>
+</div>
+<?php endif; ?>
+
 <?php if ($admin): ?>
 <div class="grid-2">
   <section class="panel" aria-labelledby="act-h">

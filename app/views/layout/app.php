@@ -16,19 +16,24 @@ if ($isAdmin && !Migrator::pending()) {
         $overdueCount = 0;
     }
 }
+$unread = Migrator::pending() ? 0 : Notify::unreadCount(Auth::id());
 $groups = [
     'روزانه' => [
         ['dashboard', 'dashboard', 'nav.dashboard', true],
+        ['kiosk', 'kiosk', 'nav.kiosk', true],
         ['classes', 'classes', 'nav.classes', true],
         ['schedule', 'schedule', 'nav.schedule', true],
         ['athletes', 'athletes', 'nav.athletes', true],
     ],
     'مالی' => [
         ['finance', 'finance', 'nav.finance', $isAdmin],
+        ['transactions', 'pay/transactions', 'nav.transactions', $isAdmin],
         ['reports', 'reports', 'nav.reports', $isAdmin],
+        ['analytics', 'analytics', 'nav.analytics', $isAdmin],
         ['sms', 'sms', 'nav.sms', $isAdmin],
     ],
     'مدیریت باشگاه' => [
+        ['plans', 'plans', 'nav.plans', $isAdmin],
         ['enrollments', 'enrollments', 'nav.enrollments', $isAdmin],
         ['sports', 'sports', 'nav.sports', $isAdmin],
         ['coaches', 'coaches', 'nav.coaches', $isAdmin],
@@ -60,11 +65,14 @@ $icons = ['success' => 'check', 'error' => 'alert', 'info' => 'info'];
 <link rel="preload" href="<?= e(asset('fonts/Vazirmatn-Bold.woff2')) ?>" as="font" type="font/woff2" crossorigin>
 <link rel="stylesheet" href="<?= e(asset('css/app.css')) ?>">
 <link rel="icon" href="<?= e(asset('img/favicon.svg')) ?>" type="image/svg+xml">
+<link rel="manifest" href="<?= e(url('pwa/manifest', ['app' => 'staff'])) ?>">
+<link rel="apple-touch-icon" href="<?= e(asset('img/icon-192.png')) ?>">
+<meta name="theme-color" content="#0b2a21">
 <script src="<?= e(asset('js/theme.js')) ?>"></script>
 <script src="<?= e(asset('js/datepicker.js')) ?>" defer></script>
 <script src="<?= e(asset('js/app.js')) ?>" defer></script>
 </head>
-<body>
+<body data-sw="<?= e(BASE_URL . 'sw.js') ?>" data-notify="<?= e(url('notifications/count')) ?>">
 <div class="loadbar" aria-hidden="true"></div>
 <a class="skip-link" href="#main">پرش به محتوای اصلی</a>
 <div class="shell">
@@ -124,6 +132,7 @@ $icons = ['success' => 'check', 'error' => 'alert', 'info' => 'info'];
           <ul id="qs-list" class="qs-list" role="listbox" hidden></ul>
         </form>
         <a class="icon-btn search-btn" href="<?= e(url('search')) ?>" aria-label="جستجو"><?= icon('search') ?></a>
+        <a class="icon-btn bell<?= $nav === 'notifications' ? ' is-active' : '' ?>" href="<?= e(url('notifications')) ?>" data-bell aria-label="اعلان‌ها<?= $unread ? ' (' . e(fa((string)$unread)) . ' خوانده‌نشده)' : '' ?>" title="اعلان‌ها"><?= icon('bell') ?><span class="bell-count num" data-bell-count<?= $unread ? '' : ' hidden' ?>><?= $unread > 99 ? '۹۹+' : efa($unread) ?></span></a>
         <p class="today"><strong><?= e($weekday) ?></strong><?= e(fa($todayJ)) ?></p>
       </div>
     </header>

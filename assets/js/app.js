@@ -312,3 +312,115 @@
     });
   });
 })();
+
+// ---- v4 enhancements: PWA, notification bell, action menus, payment form, plan form ----
+(function () {
+  'use strict';
+  var FA = '۰۱۲۳۴۵۶۷۸۹';
+  function toFa(s) { return String(s).replace(/\d/g, function (d) { return FA[d]; }); }
+  function money(n) { return toFa(String(n).replace(/\B(?=(\d{3})+(?!\d))/g, '٬')); }
+  var body = document.body;
+
+  // PWA: register the shell-only service worker (scope = app folder).
+  var sw = body && body.getAttribute('data-sw');
+  if (sw && 'serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost' || location.hostname === '127.0.0.1')) {
+    window.addEventListener('load', function () {
+      navigator.serviceWorker.register(sw).then(function () { body.setAttribute('data-sw-ready', '1'); })
+        .catch(function () { /* optional */ });
+    });
+  }
+  // "Install app" buttons appear only when the browser offers installation (Android/Chrome).
+  var deferred = null;
+  window.addEventListener('beforeinstallprompt', function (e) {
+    e.preventDefault();
+    deferred = e;
+    document.querySelectorAll('[data-install]').forEach(function (b) { b.hidden = false; });
+  });
+  document.querySelectorAll('[data-install]').forEach(function (b) {
+    b.addEventListener('click', function () {
+      if (!deferred) { return; }
+      deferred.prompt();
+      deferred.userChoice.finally(function () { deferred = null; b.hidden = true; });
+    });
+  });
+
+  // Notification bell: refresh the unread count every 3 minutes while visible (also keeps a
+  // kiosk session alive). Failures are silent.
+  var notifyUrl = body && body.getAttribute('data-notify');
+  function poll() {
+    if (!notifyUrl || document.hidden) { return; }
+    fetch(notifyUrl, { headers: { Accept: 'application/json' }, credentials: 'same-origin' })
+      .then(function (r) { return r.ok ? r.json() : null; })
+      .then(function (j) {
+        if (!j || typeof j.unread !== 'number') { return; }
+        document.querySelectorAll('[data-bell-count]').forEach(function (c) {
+          c.textContent = j.unread > 99 ? '۹۹+' : toFa(j.unread);
+          c.hidden = j.unread === 0;
+        });
+      }).catch(function () {});
+  }
+  if (notifyUrl) { setInterval(poll, 180000); document.addEventListener('visibilitychange', poll); }
+
+  // Action menus (<details data-menu>): close on outside click / Escape; one open at a time.
+  var menus = document.querySelectorAll('details[data-menu]');
+  menus.forEach(function (m) {
+    m.addEventListener('toggle', function () {
+      if (m.open) {
+        menus.forEach(function (o) { if (o !== m) { o.open = false; } });
+        var first = m.querySelector('.menu-list a, .menu-list button');
+        if (first) { first.focus(); }
+      }
+    });
+    m.addEventListener('keydown', function (e) {
+      if (e.key === 'Escape' && m.open) { m.open = false; m.querySelector('summary').focus(); }
+      if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+        var items = Array.prototype.slice.call(m.querySelectorAll('.menu-list a, .menu-list button'));
+        var i = items.indexOf(document.activeElement);
+        if (i >= 0) { e.preventDefault(); items[(i + (e.key === 'ArrowDown' ? 1 : items.length - 1)) % items.length].focus(); }
+      }
+    });
+  });
+  document.addEventListener('click', function (e) {
+    menus.forEach(function (m) { if (m.open && !m.contains(e.target)) { m.open = false; } });
+  });
+
+  // Portal payment: choosing a later charge also selects the earlier ones (FIFO); live total preview.
+  document.querySelectorAll('[data-pay-form]').forEach(function (form) {
+    var boxes = Array.prototype.slice.call(form.querySelectorAll('[data-pay-charges] input[type=checkbox]'));
+    var total = form.querySelector('[data-pay-total]');
+    var fs = form.querySelector('[data-pay-charges]');
+    var btn = form.querySelector('[data-pay-btn]');
+    function mode() { var r = form.querySelector('[data-pay-mode]:checked'); return r ? r.value : 'all'; }
+    function update() {
+      var m = mode();
+      fs.classList.toggle('is-off', m !== 'charges');
+      boxes.forEach(function (b) { b.disabled = m !== 'charges'; });
+      var sum = 0;
+      if (m === 'all') { sum = parseInt(total.getAttribute('data-all'), 10) || 0; }
+      else { boxes.forEach(function (b) { if (b.checked) { sum += parseInt(b.getAttribute('data-remaining'), 10) || 0; } });
+             sum = Math.min(sum, parseInt(total.getAttribute('data-cap'), 10) || sum); }
+      total.textContent = money(sum);
+      if (btn) { btn.disabled = sum <= 0; }
+    }
+    boxes.forEach(function (b, i) {
+      b.addEventListener('change', function () {
+        if (b.checked) { for (var k = 0; k < i; k++) { boxes[k].checked = true; } }
+        else { for (var j = i + 1; j < boxes.length; j++) { boxes[j].checked = false; } }
+        update();
+      });
+    });
+    form.querySelectorAll('[data-pay-mode]').forEach(function (r) { r.addEventListener('change', update); });
+    update();
+  });
+
+  // Plan form: the sessions field only matters for session packs.
+  document.querySelectorAll('[data-plan-kind]').forEach(function (seg) {
+    var field = document.querySelector('[data-sessions-field]');
+    function upd() {
+      var r = seg.querySelector('input:checked');
+      if (field) { field.hidden = !r || r.value !== 'sessions'; }
+    }
+    seg.addEventListener('change', upd);
+    upd();
+  });
+})();
