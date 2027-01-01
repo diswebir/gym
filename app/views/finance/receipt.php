@@ -43,7 +43,7 @@
   <?php if ($p['note']): ?><p class="small">یادداشت: <?= e($p['note']) ?></p><?php endif; ?>
   <footer class="receipt-foot">
     <div><span class="small">مانده حساب ورزشکار (هنگام چاپ)</span><br><strong class="num"><?= $balance > 0 ? e(money($balance)) . ' بدهکار' : ($balance < 0 ? e(money(-$balance)) . ' بستانکار' : 'تسویه') ?></strong></div>
-    <div class="receipt-sign">ثبت: <?= e($p['recorder'] ?? '—') ?><br>مهر و امضای باشگاه</div>
+    <div class="receipt-sign">ثبت: <?= e($p['recorder'] ?? ($p['method'] === 'online' ? 'درگاه آنلاین (خودکار)' : '—')) ?><br>مهر و امضای باشگاه</div>
   </footer>
   <?php if ($club['note'] !== ''): ?><p class="receipt-note"><?= e($club['note']) ?></p><?php endif; ?>
 </article>

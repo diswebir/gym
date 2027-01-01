@@ -16,10 +16,13 @@ $icons = ['success' => 'check', 'error' => 'alert', 'info' => 'info'];
 <link rel="preload" href="<?= e(asset('fonts/Vazirmatn-Bold.woff2')) ?>" as="font" type="font/woff2" crossorigin>
 <link rel="stylesheet" href="<?= e(asset('css/app.css')) ?>">
 <link rel="icon" href="<?= e(asset('img/favicon.svg')) ?>" type="image/svg+xml">
+<link rel="manifest" href="<?= e(url('pwa/manifest', ['app' => 'portal'])) ?>">
+<link rel="apple-touch-icon" href="<?= e(asset('img/icon-192.png')) ?>">
+<meta name="theme-color" content="#0b2a21">
 <script src="<?= e(asset('js/theme.js')) ?>"></script>
 <script src="<?= e(asset('js/app.js')) ?>" defer></script>
 </head>
-<body class="portal-body">
+<body class="portal-body" data-sw="<?= e(BASE_URL . 'sw.js') ?>">
 <div class="loadbar" aria-hidden="true"></div>
 <a class="skip-link" href="#main">پرش به محتوای اصلی</a>
 <header class="portal-top">

@@ -67,7 +67,7 @@ final class SmsController
             set_setting('sms_api_key', Crypto::encrypt($key));
         }
         set_setting('sms_debt_interval_days', (string)$interval);
-        foreach (['enroll', 'payment', 'cancel', 'debt_auto'] as $trig) {
+        foreach (['enroll', 'payment', 'cancel', 'debt_auto', 'plan_auto'] as $trig) {
             set_setting('sms_on_' . $trig, isset($_POST['on'][$trig]) ? '1' : '0');
         }
         foreach ($tpls as $kind => $t) {

@@ -9,10 +9,12 @@
 <link rel="preload" href="<?= e(asset('fonts/Vazirmatn-Bold.woff2')) ?>" as="font" type="font/woff2" crossorigin>
 <link rel="stylesheet" href="<?= e(asset('css/app.css')) ?>">
 <link rel="icon" href="<?= e(asset('img/favicon.svg')) ?>" type="image/svg+xml">
+<?php if (defined('BASE_URL')): ?><link rel="manifest" href="<?= e(url('pwa/manifest', ['app' => !empty($portalPitch) ? 'portal' : 'staff'])) ?>">
+<meta name="theme-color" content="#0b2a21"><?php endif; ?>
 <script src="<?= e(asset('js/theme.js')) ?>"></script>
 <script src="<?= e(asset('js/app.js')) ?>" defer></script>
 </head>
-<body class="guest">
+<body class="guest"<?= defined('BASE_URL') ? ' data-sw="' . e(BASE_URL . 'sw.js') . '"' : '' ?>>
 <?php if (!empty($authLayout)): ?>
 <div class="auth-layout">
   <aside class="auth-aside" aria-hidden="true">

@@ -46,7 +46,8 @@ $stBadge = ['sent' => ['badge-paid', 'ارسال شد'], 'failed' => ['badge-ove
             <?= field_error($errors, 'sender') ?>
           </div>
         </div>
-        <?php if (!$curl): ?><p class="flash flash-error">افزونه cURL روی این هاست فعال نیست؛ ارسال واقعی ممکن نیست. از پشتیبانی هاست فعال‌سازی آن را بخواهید.</p><?php endif; ?>
+        <?php if (!$curl): ?><p class="callout callout-warn"><?= icon('alert') ?><span>افزونه cURL روی این هاست فعال نیست؛ ارسال از راه اتصال مستقیم PHP انجام می‌شود که روی برخی هاست‌ها بسته است. در صورت خطا، فعال‌سازی cURL را از پشتیبانی هاست بخواهید.</span></p><?php endif; ?>
+        <p class="hint">با یک سرویس واقعی، ورزشکاران می‌توانند رمز پنل را با کد پیامکی خودشان بازیابی کنند. در حالت «فقط ثبت» به آن‌ها گفته می‌شود با باشگاه تماس بگیرند.</p>
       </div>
     </section>
 
@@ -75,6 +76,7 @@ $stBadge = ['sent' => ['badge-paid', 'ارسال شد'], 'failed' => ['badge-ove
         <label class="check"><input type="checkbox" name="on[payment]" value="1"<?= checked($on('payment')) ?>> رسید پرداخت</label>
         <label class="check"><input type="checkbox" name="on[cancel]" value="1"<?= checked($on('cancel')) ?>> پیش‌فرض «اطلاع‌رسانی» هنگام تعطیلی جلسه</label>
         <label class="check"><input type="checkbox" name="on[debt_auto]" value="1"<?= checked($on('debt_auto')) ?>> یادآوری خودکار بدهی معوق (روزی یک بار)</label>
+        <label class="check"><input type="checkbox" name="on[plan_auto]" value="1"<?= checked($on('plan_auto')) ?>> هشدار پایان اشتراک (یک بار برای هر اشتراک، ۷ روز یا ۲ جلسه مانده)</label>
       </div>
       <div class="field">
         <label for="interval">فاصله یادآوری بدهی به هر نفر (روز)</label>

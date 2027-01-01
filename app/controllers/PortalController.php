@@ -52,6 +52,114 @@ final class PortalController
             'authLayout' => true, 'portalPitch' => true], 'layout/guest');
     }
 
+    /**
+     * Self-service password reset by SMS one-time code (v4). Two steps on one route; falls back to
+     * "contact the club" when the SMS driver cannot deliver (log-only mode).
+     */
+    public function forgot(): void
+    {
+        $canSms = Sms::canDeliver();
+        $step = (isset($_SESSION['_reset_login']) && get_str('step', 10) !== 'start') ? 'code' : 'start';
+        $login = (string)($_SESSION['_reset_login'] ?? '');
+        $errors = [];
+        $error = '';
+        $info = '';
+        if (is_post() && $canSms) {
+            $action = post_str('action', 10);
+            if ($action === 'send' || $action === 'resend') {
+                $login = $action === 'resend' ? $login : post_str('login', 20);
+                if (trim($login) === '') {
+                    $errors['login'] = t('v.required');
+                } else {
+                    $r = PortalAuth::requestReset($login);
+                    if ($r === 'locked') {
+                        http_response_code(429);
+                        $error = 'درخواست‌های بازیابی زیاد بوده است. یک ساعت دیگر دوباره امتحان کنید یا با باشگاه تماس بگیرید.';
+                    } elseif ($r === 'wait') {
+                        $error = 'کد قبلی همین حالا ارسال شده است؛ یک دقیقه صبر کنید.';
+                        $_SESSION['_reset_login'] = $login;
+                        $step = 'code';
+                    } else {
+                        $_SESSION['_reset_login'] = $login;
+                        $step = 'code';
+                        $info = 'اگر این شناسه در باشگاه ثبت شده باشد، کد ۶ رقمی به موبایل ثبت‌شده پیامک شد. کد ' . fa((string)PortalAuth::OTP_TTL_MIN) . ' دقیقه اعتبار دارد.';
+                    }
+                }
+            } elseif ($action === 'reset' && $login !== '') {
+                $step = 'code';
+                $code = post_str('code', 12);
+                $pw = is_string($_POST['password'] ?? null) ? $_POST['password'] : '';
+                $pw2 = is_string($_POST['password2'] ?? null) ? $_POST['password2'] : '';
+                if ($pw !== $pw2) {
+                    $errors['password2'] = t('v.password_match');
+                } elseif (!PortalAuth::strongEnough($pw)) {
+                    $errors['password'] = 'رمز باید حداقل ۸ کاراکتر و شامل عدد و حرف باشد.';
+                } else {
+                    $r = PortalAuth::completeReset($login, $code, $pw);
+                    if ($r === 'ok') {
+                        unset($_SESSION['_reset_login']);
+                        flash('success', 'رمز عبور شما تغییر کرد و وارد پنل شدید.');
+                        redirect('portal');
+                    }
+                    if ($r === 'locked') {
+                        http_response_code(429);
+                        $error = t('flash.login_locked');
+                    } else {
+                        $errors['code'] = 'کد درست نیست یا منقضی شده است. در صورت نیاز کد تازه بگیرید.';
+                    }
+                }
+            }
+        }
+        view('portal/forgot', ['title' => 'بازیابی رمز عبور', 'step' => $step, 'login' => $login, 'errors' => $errors, 'error' => $error, 'info' => $info,
+            'canSms' => $canSms, 'clubPhone' => (string)setting('club_phone', ''), 'authLayout' => true, 'portalPitch' => true], 'layout/guest');
+    }
+
+    /** Online payment (v4): choose what to pay; the amount is always recomputed on the server. */
+    public function pay(): void
+    {
+        $aid = PortalAuth::id();
+        if (is_post()) {
+            if (!Payment::enabled()) {
+                flash('error', 'پرداخت آنلاین فعال نیست.');
+                redirect('portal/finance');
+            }
+            $ids = [];
+            if (post_str('mode', 10) === 'charges') {
+                foreach ((array)($_POST['charges'] ?? []) as $v) {
+                    if (is_string($v) && ctype_digit($v)) {
+                        $ids[] = (int)$v;
+                    }
+                }
+                if (!$ids) {
+                    flash('error', 'حداقل یک صورتحساب را انتخاب کنید.');
+                    redirect('portal/pay');
+                }
+            }
+            $r = Payment::start($aid, $ids);
+            if (!$r['ok']) {
+                flash('error', (string)$r['error']);
+                redirect('portal/pay');
+            }
+            header('Cache-Control: no-store');
+            header('Location: ' . $r['url'], true, 303);
+            exit;
+        }
+        if (Payment::enabled()) {
+            try {
+                $u = parse_url(Payment::gateway()->startUrl('X'));
+                send_security_headers([$u['scheme'] . '://' . $u['host'] . (isset($u['port']) ? ':' . $u['port'] : '')]);
+            } catch (Throwable $e) {
+                // not configured: the page explains it
+            }
+        }
+        $open = Payment::openCharges($aid);
+        $balance = Ledger::balances([$aid])[$aid] ?? 0;
+        $recent = DB::all('SELECT id, amount, status, ref_id, created_at, payment_id FROM {gateway_transactions} WHERE athlete_id = ? ORDER BY id DESC LIMIT 5', [$aid]);
+        $this->render('portal/pay', ['title' => 'پرداخت آنلاین', 'pnav' => 'finance', 'open' => $open, 'balance' => $balance,
+            'enabled' => Payment::enabled(), 'gateway' => Payment::GATEWAYS[Payment::gatewayName()] ?? '', 'sandbox' => Payment::sandbox(),
+            'recent' => $recent, 'min' => Payment::MIN_AMOUNT]);
+    }
+
     public function logout(): void
     {
         require_post();
@@ -74,6 +182,7 @@ final class PortalController
         $this->render('portal/home', [
             'title' => 'خانه', 'pnav' => 'home', 'classes' => $classes, 'upcoming' => $this->upcoming($classes, 6),
             'balance' => $st['balance'], 'overdue' => $st['overdue'], 'att' => $att, 'last' => $last,
+            'plans' => Membership::forAthlete($aid, true), 'payEnabled' => Payment::enabled(),
         ]);
     }
 
@@ -145,7 +254,7 @@ final class PortalController
         $st = Ledger::statement(PortalAuth::id());
         // Voided charges are bookkeeping noise for the athlete; voided payments stay visible (marked).
         $st['charges'] = array_values(array_filter($st['charges'], static fn($c) => $c['state'] !== 'void'));
-        $this->render('portal/finance', ['title' => 'شهریه و پرداخت‌ها', 'pnav' => 'finance', 'st' => $st]);
+        $this->render('portal/finance', ['title' => 'شهریه و پرداخت‌ها', 'pnav' => 'finance', 'st' => $st, 'payEnabled' => Payment::enabled()]);
     }
 
     public function receipt(): void

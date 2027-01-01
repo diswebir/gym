@@ -29,12 +29,21 @@ $dayLabel = static function (string $d): string {
   <?php endif; ?>
 </section>
 
-<section class="stat-grid" aria-label="خلاصه من">
-  <a class="stat<?= $balance > 0 ? ($overdue > 0 ? ' stat-alert' : '') : ' stat-ok' ?>" href="<?= e(url('portal/finance')) ?>">
+<?php $plan = $plans[0] ?? null; $nStats = $plan ? 4 : 3; ?>
+<section class="stat-grid portal-stats<?= $nStats % 2 ? ' is-odd' : '' ?>" aria-label="خلاصه من">
+  <a class="stat<?= $balance > 0 ? ($overdue > 0 ? ' stat-alert' : '') : ' stat-ok' ?>" href="<?= e(url($balance > 0 && $payEnabled ? 'portal/pay' : 'portal/finance')) ?>">
     <span class="stat-label"><?= $balance > 0 ? 'مانده شهریه' : ($balance < 0 ? 'اعتبار شما' : 'شهریه') ?></span>
     <span class="stat-num num"><?= $balance === 0 ? 'تسویه' : e(amount_fa(abs($balance))) ?><?php if ($balance !== 0): ?> <small class="unit-sm"><?= e(currency_label()) ?></small><?php endif; ?></span>
     <?php if ($overdue > 0): ?><span class="stat-label text-danger num"><?= e(money($overdue)) ?> از سررسید گذشته</span><?php endif; ?>
+    <?php if ($balance > 0 && $payEnabled): ?><span class="stat-action"><?= icon('lock') ?>پرداخت آنلاین</span><?php endif; ?>
   </a>
+  <?php if ($plan): ?>
+  <a class="stat<?= $plan['expiring'] ? ' stat-warn' : '' ?>" href="#plans-h">
+    <span class="stat-label">اشتراک: <?= e($plan['title']) ?></span>
+    <span class="stat-num num"><?= $plan['kind'] === 'sessions' ? efa((int)$plan['remaining']) . ' <small class="unit-sm">جلسه مانده</small>' : efa(Membership::daysLeft($plan)) . ' <small class="unit-sm">روز مانده</small>' ?></span>
+    <span class="stat-label num">تا <?= e(jdate_fa($plan['end_date'])) ?></span>
+  </a>
+  <?php endif; ?>
   <a class="stat" href="<?= e(url('portal/attendance')) ?>">
     <span class="stat-label">حضور ۳۰ روز اخیر</span>
     <span class="stat-num num"><?= $attPct === null ? '—' : efa($attPct) . '٪' ?></span>
@@ -65,6 +74,10 @@ $dayLabel = static function (string $d): string {
     <?php endif; ?>
   </section>
   <section class="panel" aria-labelledby="cls-h">
+    <?php if ($plans): ?>
+    <header class="panel-head"><h2 id="plans-h">اشتراک‌های من</h2></header>
+    <ul class="list"><?php foreach ($plans as $m): ?><li class="list-row"><?= partial('membership_line', ['m' => $m]) ?></li><?php endforeach; ?></ul>
+    <?php endif; ?>
     <header class="panel-head"><h2 id="cls-h">کلاس‌های من</h2></header>
     <?php if (!$classes): ?><div class="empty-inline"><?= icon('classes') ?><span>ثبت‌نام فعالی ندارید.</span></div><?php else: ?>
     <ul class="list">

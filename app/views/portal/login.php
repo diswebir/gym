@@ -20,6 +20,7 @@
     </div>
     <button type="submit" class="btn btn-primary btn-lg btn-block">ورود</button>
   </form>
+  <p class="auth-switch"><a href="<?= e(url('portal/forgot', ['step' => 'start'])) ?>">رمز را فراموش کرده‌اید؟</a></p>
   <p class="auth-switch">کد فعال‌سازی از باشگاه گرفته‌اید؟ <a href="<?= e(url('portal/activate')) ?>">فعال‌سازی پنل و ساخت رمز</a></p>
   <p class="auth-foot">مربی یا مدیر هستید؟ <a href="<?= e(url('auth/login')) ?>">ورود کارکنان</a></p>
 </section>
