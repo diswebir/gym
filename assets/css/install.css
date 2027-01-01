@@ -1,9 +1,19 @@
-.install-wrap { inline-size: 100%; max-inline-size: 640px; display: grid; gap: var(--s5); margin-block: var(--s6); }
-.install-wrap .login-card h2 { font-size: var(--text-xl); }
-.install-steps { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(4, 1fr); gap: var(--s2); }
-.install-steps li { display: flex; align-items: center; gap: var(--s2); font-size: var(--text-sm); color: var(--muted); padding: var(--s2) var(--s3); border-radius: var(--radius-sm); background: var(--surface); border: 1px solid var(--line); }
-.install-steps li .num { inline-size: 24px; block-size: 24px; border-radius: 50%; display: grid; place-items: center; background: var(--surface-2); font-weight: 700; flex: none; }
-.install-steps li.current { border-color: var(--brand); color: var(--ink); font-weight: 500; }
-.install-steps li.current .num { background: var(--brand); color: var(--on-brand); }
-.install-steps li.done .num { background: var(--ok-soft); color: var(--ok); }
-@media (max-width: 600px) { .install-steps { grid-template-columns: repeat(2, 1fr); } }
+/* Installer: reuses the auth split layout from app.css, adds the vertical step rail. */
+.install-layout .auth-aside { justify-content: flex-start; gap: var(--s8); }
+.install-steps { list-style: none; margin: 0; padding: 0; display: grid; gap: var(--s1); position: relative; }
+.install-steps li { display: flex; align-items: center; gap: var(--s3); padding: var(--s2) 0; color: var(--rail-muted); position: relative; }
+.install-steps li .num { inline-size: 32px; block-size: 32px; border-radius: 50%; display: grid; place-items: center; font-weight: 700; flex: none; border: 1.5px solid rgb(255 255 255 / .2); color: var(--rail-muted); font-size: var(--t-sm); }
+.install-steps li strong { display: block; color: var(--rail-ink); font-size: var(--t-md); font-weight: 500; }
+.install-steps li small { font-size: var(--t-xs); }
+.install-steps li.current .num { background: var(--lime); border-color: var(--lime); color: var(--lime-ink); }
+.install-steps li.current strong { color: #fff; font-weight: 700; }
+.install-steps li.done .num { background: rgb(200 240 60 / .14); border-color: transparent; color: var(--lime); }
+.install-card { inline-size: min(560px, 100%); }
+.install-card .list-row { font-size: var(--t-md); }
+.install-card .section-title { margin-block-start: var(--s2); }
+@media (max-width: 1100px) {
+  .install-steps { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+  .install-steps li { flex-direction: column; text-align: center; gap: 4px; }
+  .install-steps li small { display: none; }
+  .install-steps li strong { font-size: var(--t-xs); }
+}

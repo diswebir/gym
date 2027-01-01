@@ -236,8 +236,10 @@ try {
     $pdo->prepare("INSERT INTO `{$p}users` (username, password_hash, full_name, role, is_active, created_at) VALUES (?, ?, ?, 'admin', 1, ?)")
         ->execute([$site['username'], $_SESSION['install_hash'], $site['full_name'], $now]);
     $st = $pdo->prepare("INSERT INTO `{$p}settings` (k, v) VALUES (?, ?) ON DUPLICATE KEY UPDATE v = VALUES(v)");
-    $st->execute(['schema_version', '1']);
+    $st->execute(['schema_version', (string)Migrator::LATEST]);
     $st->execute(['installed_at', $now]);
+    $st->execute(['billing_start', date('Y-m-d')]);
+    $st->execute(['currency', 'toman']);
 
     $config = [
         'db' => ['host' => $db['host'], 'port' => (int)$db['port'], 'name' => $db['name'], 'user' => $db['user'], 'pass' => $db['pass'], 'prefix' => $db['prefix']],
@@ -273,18 +275,24 @@ exit;
 // ---------- Page shell ----------
 function install_page(string $title, string $body, int $step): void
 {
-    $steps = [1 => 'پیش‌نیازها', 2 => 'پایگاه داده', 3 => 'باشگاه و مدیر', 4 => 'نصب'];
+    $steps = [1 => ['پیش‌نیازها', 'بررسی سرور و دسترسی پوشه‌ها'], 2 => ['پایگاه داده', 'اتصال به MySQL / MariaDB'],
+        3 => ['باشگاه و مدیر', 'نام باشگاه و حساب مدیر'], 4 => ['نصب', 'ساخت جدول‌ها و فایل تنظیمات']];
     $nav = '';
     if ($step > 0) {
         $nav = '<ol class="install-steps">';
-        foreach ($steps as $i => $label) {
+        foreach ($steps as $i => [$label, $sub]) {
             $cls = $i < $step ? 'done' : ($i === $step ? 'current' : '');
-            $nav .= '<li class="' . $cls . '"' . ($i === $step ? ' aria-current="step"' : '') . '><span class="num">' . fa((string)$i) . '</span> ' . e($label) . '</li>';
+            $nav .= '<li class="' . $cls . '"' . ($i === $step ? ' aria-current="step"' : '') . '><span class="num">' . ($i < $step ? '✓' : fa((string)$i)) . '</span><span><strong>' . e($label) . '</strong><small>' . e($sub) . '</small></span></li>';
         }
         $nav .= '</ol>';
     }
-    echo '<!doctype html><html lang="fa" dir="rtl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="robots" content="noindex">'
-        . '<title>' . e($title) . ' · نصب</title><link rel="stylesheet" href="' . e(asset('css/app.css')) . '"><link rel="stylesheet" href="' . e(asset('css/install.css')) . '"></head>'
-        . '<body class="guest"><main class="install-wrap"><div class="login-head"><span class="brand-mark brand-mark-lg" aria-hidden="true">ب</span><div><h1>نصب سامانه مدیریت باشگاه</h1><p class="muted">نسخه ' . e(fa(APP_VERSION)) . '</p></div></div>'
-        . $nav . '<section class="login-card"><h2>' . e($title) . '</h2>' . $body . '</section></main></body></html>';
+    echo '<!doctype html><html lang="fa" dir="rtl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="robots" content="noindex"><meta name="color-scheme" content="light dark">'
+        . '<title>' . e($title) . ' · نصب</title><link rel="stylesheet" href="' . e(asset('css/app.css')) . '"><link rel="stylesheet" href="' . e(asset('css/install.css')) . '">'
+        . '<script src="' . e(asset('js/theme.js')) . '"></script><script src="' . e(asset('js/app.js')) . '" defer></script></head>'
+        . '<body class="guest"><div class="auth-layout install-layout">'
+        . '<aside class="auth-aside"><div class="auth-brand"><span class="brand-mark brand-mark-lg" aria-hidden="true">ب</span><strong>سامانه مدیریت باشگاه</strong></div>'
+        . '<div class="auth-pitch"><h2>نصب در <em>چهار</em> قدم.</h2><p>بدون Composer، بدون خط فرمان. نسخه ' . e(fa(APP_VERSION)) . '</p></div>'
+        . '<nav aria-label="مراحل نصب">' . $nav . '</nav></aside>'
+        . '<main id="main" class="auth-main"><section class="auth-card install-card"><h1 class="auth-title">' . e($title) . '</h1>' . $body . '</section></main>'
+        . '</div></body></html>';
 }

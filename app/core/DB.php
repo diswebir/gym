@@ -35,6 +35,11 @@ final class DB
         self::$pdo = self::connect($cfg);
     }
 
+    public static function prefix(): string
+    {
+        return self::$prefix;
+    }
+
     public static function pdo(): PDO
     {
         if (self::$pdo === null) {

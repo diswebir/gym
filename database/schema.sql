@@ -1,4 +1,6 @@
--- Gym / sports club management - schema v1
+-- Gym / sports club management - schema v2 (full current schema for NEW installs).
+-- Existing installs are upgraded by database/migrations/*.php (see app/core/Migrator.php);
+-- both paths must produce the same tables, and tests/install_test.sh compares them.
 -- {p} is replaced by the table prefix chosen in the installer (default: gym_).
 -- Constraint names are prefixed too: they are unique per database, not per table.
 -- Requires MySQL 5.7+ / MariaDB 10.3+, InnoDB, utf8mb4.
@@ -76,7 +78,7 @@ CREATE TABLE IF NOT EXISTS `{p}classes` (
   `end_time` TIME NOT NULL,
   `capacity` SMALLINT UNSIGNED NOT NULL DEFAULT 20,
   `fee` INT UNSIGNED NULL COMMENT 'Toman',
-  `fee_period` ENUM('session','monthly','term') NULL,
+  `fee_period` ENUM('session','monthly','term','once') NULL,
   `location` VARCHAR(150) NULL,
   `notes` TEXT NULL,
   `is_active` TINYINT(1) NOT NULL DEFAULT 1,
@@ -128,6 +130,7 @@ CREATE TABLE IF NOT EXISTS `{p}enrollments` (
   `start_date` DATE NOT NULL,
   `end_date` DATE NULL,
   `status` ENUM('active','ended','cancelled') NOT NULL DEFAULT 'active',
+  `discount_pct` TINYINT UNSIGNED NOT NULL DEFAULT 0 COMMENT 'tuition discount 0-100',
   `created_by` INT UNSIGNED NULL,
   `created_at` DATETIME NOT NULL,
   PRIMARY KEY (`id`),
@@ -168,4 +171,78 @@ CREATE TABLE IF NOT EXISTS `{p}assessments` (
   KEY `ix_asm_athlete` (`athlete_id`, `assessed_on`),
   CONSTRAINT `{p}fk_asm_athlete` FOREIGN KEY (`athlete_id`) REFERENCES `{p}athletes` (`id`) ON DELETE CASCADE,
   CONSTRAINT `{p}fk_asm_sport` FOREIGN KEY (`sport_id`) REFERENCES `{p}sports` (`id`) ON DELETE SET NULL
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- ---------- v2: tuition & payments ----------
+-- Amounts are whole Toman in signed INT (validated >= 0 in the app) so SUM/subtraction never
+-- hits unsigned-overflow errors. Charges and payments are voided, never deleted.
+
+CREATE TABLE IF NOT EXISTS `{p}charges` (
+  `id` INT UNSIGNED NOT NULL AUTO_INCREMENT,
+  `athlete_id` INT UNSIGNED NOT NULL,
+  `enrollment_id` INT UNSIGNED NULL,
+  `class_id` INT UNSIGNED NULL,
+  `kind` ENUM('tuition','manual') NOT NULL DEFAULT 'manual',
+  `title` VARCHAR(190) NOT NULL,
+  `period_start` DATE NULL,
+  `period_end` DATE NULL,
+  `amount` INT NOT NULL,
+  `discount` INT NOT NULL DEFAULT 0,
+  `due_date` DATE NOT NULL,
+  `status` ENUM('open','void') NOT NULL DEFAULT 'open',
+  `note` VARCHAR(500) NULL,
+  `created_by` INT UNSIGNED NULL,
+  `created_at` DATETIME NOT NULL,
+  `voided_by` INT UNSIGNED NULL,
+  `voided_at` DATETIME NULL,
+  PRIMARY KEY (`id`),
+  UNIQUE KEY `uq_charge_cycle` (`enrollment_id`, `period_start`),
+  KEY `ix_ch_athlete` (`athlete_id`, `status`, `due_date`),
+  KEY `ix_ch_class` (`class_id`),
+  KEY `ix_ch_due` (`status`, `due_date`),
+  CONSTRAINT `{p}fk_ch_athlete` FOREIGN KEY (`athlete_id`) REFERENCES `{p}athletes` (`id`) ON DELETE CASCADE,
+  CONSTRAINT `{p}fk_ch_enrollment` FOREIGN KEY (`enrollment_id`) REFERENCES `{p}enrollments` (`id`) ON DELETE SET NULL,
+  CONSTRAINT `{p}fk_ch_class` FOREIGN KEY (`class_id`) REFERENCES `{p}classes` (`id`) ON DELETE SET NULL
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS `{p}payments` (
+  `id` INT UNSIGNED NOT NULL AUTO_INCREMENT,
+  `athlete_id` INT UNSIGNED NOT NULL,
+  `amount` INT NOT NULL,
+  `method` ENUM('cash','card','transfer','other') NOT NULL DEFAULT 'cash',
+  `reference` VARCHAR(80) NULL,
+  `paid_on` DATE NOT NULL,
+  `note` VARCHAR(500) NULL,
+  `status` ENUM('ok','void') NOT NULL DEFAULT 'ok',
+  `recorded_by` INT UNSIGNED NULL,
+  `created_at` DATETIME NOT NULL,
+  `voided_by` INT UNSIGNED NULL,
+  `voided_at` DATETIME NULL,
+  `void_reason` VARCHAR(255) NULL,
+  PRIMARY KEY (`id`),
+  KEY `ix_pay_athlete` (`athlete_id`, `status`),
+  KEY `ix_pay_date` (`status`, `paid_on`),
+  CONSTRAINT `{p}fk_pay_athlete` FOREIGN KEY (`athlete_id`) REFERENCES `{p}athletes` (`id`) ON DELETE RESTRICT
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS `{p}payment_allocations` (
+  `payment_id` INT UNSIGNED NOT NULL,
+  `charge_id` INT UNSIGNED NOT NULL,
+  `amount` INT NOT NULL,
+  PRIMARY KEY (`payment_id`, `charge_id`),
+  KEY `ix_alloc_charge` (`charge_id`),
+  CONSTRAINT `{p}fk_alloc_payment` FOREIGN KEY (`payment_id`) REFERENCES `{p}payments` (`id`) ON DELETE CASCADE,
+  CONSTRAINT `{p}fk_alloc_charge` FOREIGN KEY (`charge_id`) REFERENCES `{p}charges` (`id`) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS `{p}activity_log` (
+  `id` INT UNSIGNED NOT NULL AUTO_INCREMENT,
+  `user_id` INT UNSIGNED NULL,
+  `action` VARCHAR(40) NOT NULL,
+  `summary` VARCHAR(255) NOT NULL,
+  `route` VARCHAR(60) NULL,
+  `ref_id` INT UNSIGNED NULL,
+  `created_at` DATETIME NOT NULL,
+  PRIMARY KEY (`id`),
+  KEY `ix_act_created` (`created_at`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;

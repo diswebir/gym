@@ -1,7 +1,7 @@
 <?php
 declare(strict_types=1);
 
-define('APP_VERSION', '1.0.0');
+define('APP_VERSION', '2.0.0');
 define('ROOT_PATH', dirname(__DIR__));
 define('APP_PATH', __DIR__);
 define('CONFIG_FILE', ROOT_PATH . '/config/config.php');
@@ -28,6 +28,9 @@ require APP_PATH . '/core/DB.php';
 require APP_PATH . '/core/Auth.php';
 require APP_PATH . '/core/Upload.php';
 require APP_PATH . '/core/Chart.php';
+require APP_PATH . '/core/Migrator.php';
+require APP_PATH . '/core/Ledger.php';
+require APP_PATH . '/core/Activity.php';
 require APP_PATH . '/views/layout/icons.php';
 
 spl_autoload_register(static function (string $class): void {

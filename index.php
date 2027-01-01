@@ -30,10 +30,23 @@ try {
 define('APP_NAME', (string)($config['app']['name'] ?? 'باشگاه'));
 Auth::startSession(is_https());
 
-// Once a day per session: close enrollments whose end date has passed (frees seats).
-if (Auth::user() && ($_SESSION['_expired_on'] ?? '') !== today_sql()) {
+// Schema gate: after new files are uploaded over an older install, nothing runs against the
+// old schema. Admins are sent to the one-click upgrade screen; coaches see a maintenance page.
+$schemaPending = Migrator::pending();
+
+// Once a day: close enrollments whose end date has passed (frees seats) and issue the tuition
+// charges that became due. Runs on the first signed-in request of the day.
+if (!$schemaPending && Auth::user() && ($_SESSION['_daily_on'] ?? '') !== today_sql()) {
     DB::run("UPDATE {enrollments} SET status = 'ended' WHERE status = 'active' AND end_date IS NOT NULL AND end_date < ?", [today_sql()]);
-    $_SESSION['_expired_on'] = today_sql();
+    if (setting('charges_generated_on') !== today_sql()) {
+        try {
+            Ledger::generateDue();
+            set_setting('charges_generated_on', today_sql());
+        } catch (Throwable $e) {
+            error_log('charge generation failed: ' . $e->getMessage());
+        }
+    }
+    $_SESSION['_daily_on'] = today_sql();
 }
 
 // route => [controller, method, access]   access: guest | any | admin
@@ -77,6 +90,28 @@ $routes = [
     'progress/delete'   => ['ProgressController', 'delete', 'any'],
 
     'account'           => ['AccountController', 'index', 'any'],
+
+    // v2: finance (admin only — coaches have no access to money, see ADR-008)
+    'finance'               => ['FinanceController', 'index', 'admin'],
+    'finance/generate'      => ['FinanceController', 'generate', 'admin'],
+    'finance/charge'        => ['FinanceController', 'chargeSave', 'admin'],
+    'finance/charge-void'   => ['FinanceController', 'chargeVoid', 'admin'],
+    'finance/payment'       => ['FinanceController', 'paymentSave', 'admin'],
+    'finance/payment-void'  => ['FinanceController', 'paymentVoid', 'admin'],
+    'finance/payments'      => ['FinanceController', 'payments', 'admin'],
+    'finance/receipt'       => ['FinanceController', 'receipt', 'admin'],
+    'reports'               => ['ReportsController', 'index', 'admin'],
+    'reports/csv'           => ['ReportsController', 'csv', 'admin'],
+
+    'users'             => ['UsersController', 'index', 'admin'],
+    'users/form'        => ['UsersController', 'form', 'admin'],
+    'users/save'        => ['UsersController', 'save', 'admin'],
+    'users/toggle'      => ['UsersController', 'toggle', 'admin'],
+    'settings'          => ['SettingsController', 'index', 'admin'],
+    'settings/save'     => ['SettingsController', 'save', 'admin'],
+
+    'system/upgrade'    => ['SystemController', 'upgrade', 'admin'],
+    'system/migrate'    => ['SystemController', 'migrate', 'admin'],
 ];
 
 $route = isset($_GET['r']) && is_string($_GET['r']) ? trim($_GET['r'], '/') : '';
@@ -108,6 +143,16 @@ try {
         }
         if ($access === 'admin' && $user['role'] !== 'admin') {
             abort(403, t('flash.forbidden'));
+        }
+        if ($schemaPending && !in_array($route, ['system/upgrade', 'system/migrate', 'auth/logout'], true)) {
+            if ($user['role'] === 'admin') {
+                redirect('system/upgrade');
+            }
+            http_response_code(503);
+            header('Retry-After: 600');
+            view('errors/error', ['code' => 503, 'title' => 'در حال به‌روزرسانی',
+                'message' => 'سامانه در حال به‌روزرسانی است. مدیر باشگاه باید به‌روزرسانی را از حساب خود تأیید کند.'], 'layout/guest');
+            exit;
         }
     }
 
