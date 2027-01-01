@@ -227,6 +227,17 @@ final class Payment
     {
         $open = self::openCharges($athleteId);
         $balance = Ledger::balances([$athleteId])[$athleteId] ?? 0;
+        return self::pick($open, (int)$balance, $chargeIds);
+    }
+
+    /**
+     * Pure part of quote() (unit-tested): $open must already be in FIFO order.
+     * @param array<int, array{id:int|string, remaining:int|string}> $open
+     * @return array{amount:int, charges:array, ids:int[]}
+     */
+    public static function pick(array $open, int $balance, array $chargeIds): array
+    {
+        $open = array_values($open);
         $chargeIds = array_values(array_unique(array_filter(array_map('intval', $chargeIds))));
         if (!$chargeIds) {
             $picked = $open;

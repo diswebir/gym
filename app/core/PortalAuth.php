@@ -194,9 +194,36 @@ final class PortalAuth
     public const OTP_IP_PER_HOUR = 10;       // reset requests per IP per hour (known or not)
     public const OTP_VERIFY_IP_PER_HOUR = 20;
 
-    private static function otpHash(int $athleteId, string $code): string
+    public static function otpHash(int $athleteId, string $code): string
     {
         return hash_hmac('sha256', 'otp|' . $athleteId . '|' . $code, Crypto::key());
+    }
+
+    /** A fresh 6-digit code (leading zeros kept). */
+    public static function otpCode(): string
+    {
+        return str_pad((string)random_int(0, 999999), 6, '0', STR_PAD_LEFT);
+    }
+
+    /** Typed code -> 6 Latin digits or '' (Persian/Arabic digits, spaces and dashes accepted). */
+    public static function otpNormalize(string $raw): string
+    {
+        $code = (string)preg_replace('/\D/', '', to_latin_digits($raw));
+        return strlen($code) === 6 ? $code : '';
+    }
+
+    /**
+     * Pure check of one stored reset row against a typed code (unit-tested): unused, not expired,
+     * under the wrong-code limit, and the keyed hash matches (constant-time).
+     */
+    public static function otpMatches(?array $row, string $rawCode, string $nowSql): bool
+    {
+        $code = self::otpNormalize($rawCode);
+        if ($row === null || $code === '' || !empty($row['used_at']) || (string)$row['expires_at'] < $nowSql
+            || (int)$row['attempts'] >= self::OTP_MAX_TRIES) {
+            return false;
+        }
+        return hash_equals((string)$row['code_hash'], self::otpHash((int)$row['athlete_id'], $code));
     }
 
     private static function countKey(string $col, string $val, int $seconds): int
@@ -245,7 +272,7 @@ final class PortalAuth
         if (!Sms::normalizeMobile($a['mobile'] ?? null)) {
             return 'sent'; // nowhere to send; same answer
         }
-        $code = str_pad((string)random_int(0, 999999), 6, '0', STR_PAD_LEFT);
+        $code = self::otpCode();
         DB::run('UPDATE {password_resets} SET used_at = ? WHERE athlete_id = ? AND used_at IS NULL', [now_sql(), $aid]);
         DB::insert('password_resets', ['athlete_id' => $aid, 'code_hash' => self::otpHash($aid, $code),
             'expires_at' => date('Y-m-d H:i:s', time() + self::OTP_TTL_MIN * 60), 'attempts' => 0, 'ip' => client_ip(), 'created_at' => now_sql()]);
@@ -263,7 +290,6 @@ final class PortalAuth
         if (self::countIpPrefix('v:', 3600) >= self::OTP_VERIFY_IP_PER_HOUR) {
             return 'locked';
         }
-        $code = preg_replace('/\D/', '', to_latin_digits($code));
         $match = null;
         foreach (self::candidates($login) as $c) {
             if (!(int)$c['is_enabled'] || !(int)$c['is_active']) {
@@ -276,8 +302,7 @@ final class PortalAuth
                 break;
             }
         }
-        if ($match === null || (int)$match['attempts'] >= self::OTP_MAX_TRIES || strlen($code) !== 6
-            || !hash_equals((string)$match['code_hash'], self::otpHash((int)$match['athlete_id'], $code))) {
+        if (!self::otpMatches($match, $code, now_sql())) {
             DB::run('INSERT INTO {login_attempts} (ip, username, attempted_at) VALUES (?, ?, ?)', [client_ip(), $vkey, now_sql()]);
             if ($match !== null) {
                 DB::run('UPDATE {password_resets} SET attempts = attempts + 1, used_at = IF(attempts >= ?, ?, used_at) WHERE id = ?',
