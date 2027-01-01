@@ -359,8 +359,8 @@ with sync_playwright() as p:
     check("admin cannot deactivate self", "نمی‌توانید" in flash(page) and page.locator("text=manager2").count() >= 1, flash(page))
     shot(page, "32-users")
     page.locator("tr:has-text('manager2') form[action*='users/toggle'] button").click()
-    page.click("#confirm-dialog [data-dialog-ok]")
-    page.wait_for_load_state("networkidle")
+    with page.expect_navigation():
+        page.click("#confirm-dialog [data-dialog-ok]")
     check("second admin deactivated", page.locator("tr.is-muted:has-text('manager2')").count() == 1)
     lc = browser.new_context().new_page()
     lc.goto(BASE + "index.php?r=auth/login"); lc.fill("#username", "manager2"); lc.fill("#password", "Manager@123"); lc.click("button[type=submit]")
@@ -524,7 +524,8 @@ with sync_playwright() as p:
         shot3(mqp, name)
     mq.close()
 
-    page.click("form[action*='auth/logout'] button")
+    with page.expect_navigation():
+        page.click("form[action*='auth/logout'] button")
     check("logout", page.locator("#username").count() > 0)
 
     # ---------------- Coach role ----------------

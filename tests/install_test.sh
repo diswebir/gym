@@ -33,7 +33,7 @@ expect() { # name, condition-command...
   if "$@"; then pass "$name"; else fail "$name"; fi
 }
 has() { grep -q -- "$1" "$OUT"; }
-csrf() { grep -o 'name="_csrf" value="[a-f0-9]*"' "$OUT" | head -1 | sed 's/.*value="//; s/"//'; }
+csrf() { grep -oE 'name="_csrf" value="[a-f0-9]*"|data-csrf="[a-f0-9]*"' "$OUT" | head -1 | sed -E 's/.*"([a-f0-9]*)"$/\1/'; }
 # req METHOD PATH [curl args...] -> sets $CODE and $LOC, body in $OUT
 req() {
   local m=$1 p=$2; shift 2
@@ -48,11 +48,23 @@ mkdir -p "$APP" && unzip -q "$WORK/gym.zip" -d "$APP"
 expect "zip contains install wizard" test -f "$APP/install/index.php"
 expect "zip has no dev files" bash -c "! unzip -Z1 '$WORK/gym.zip' | grep -qE '^(\.git|\.github|tests|tools|instation)/'"
 
-echo "== Start php -S"
-GYM_SMS_FORCE_LOG=1 php -d display_errors=1 -d log_errors=1 -d error_log="$WORK/php-server-errors.log" \
-  -S 127.0.0.1:$PORT -t "$DOC" > "$WORK/server.log" 2>&1 &
-SERVER_PID=$!
-for _ in $(seq 1 50); do curl -s -o /dev/null "$BASE/install/" && break; sleep 0.1; done
+FAKE_PORT=$((PORT + 1)); FAKE="http://127.0.0.1:$FAKE_PORT"; FAKE_PID=""
+# start_server <force_log 0|1>: the app server. Every provider call (SMS, payment gateways) is rewritten
+# to the local fake gateway (GYM_HTTP_FAKE_BASE), so no test can ever reach the real network.
+start_server() {
+  [[ -n "$SERVER_PID" ]] && { kill "$SERVER_PID" 2>/dev/null; wait "$SERVER_PID" 2>/dev/null; }
+  GYM_SMS_FORCE_LOG=$1 GYM_HTTP_FAKE_BASE="$FAKE" php -d display_errors=1 -d log_errors=1 -d error_log="$WORK/php-server-errors.log" \
+    -S 127.0.0.1:$PORT -t "$DOC" >> "$WORK/server.log" 2>&1 &
+  SERVER_PID=$!
+  for _ in $(seq 1 50); do curl -s -o /dev/null "$BASE/install/" && break; sleep 0.1; done
+}
+cleanup() { [[ -n "$SERVER_PID" ]] && kill "$SERVER_PID" 2>/dev/null; [[ -n "$FAKE_PID" ]] && kill "$FAKE_PID" 2>/dev/null; [[ "${KEEP:-0}" == 1 ]] || rm -rf "$WORK"; }
+
+echo "== Start php -S (+ fake payment/SMS gateway)"
+FAKE_STATE="$WORK/fake.json" php -S 127.0.0.1:$FAKE_PORT tests/fixtures/fake_gateway.php > "$WORK/fake.log" 2>&1 &
+FAKE_PID=$!
+start_server 1
+for _ in $(seq 1 30); do curl -s -o /dev/null "$FAKE/__state" && break; sleep 0.1; done
 
 echo "== Installer"
 req GET /
@@ -528,7 +540,375 @@ req GET "/index.php?r=athletes/show&id=$A0&tab=finance"
 expect "finance still consistent after restore" bash -c "[[ '$CODE' == 200 ]] && grep -q 'ledger-summary' '$OUT'"
 expect "restore recorded in the audit log" test "$(fq "SELECT COUNT(*) FROM {p}activity_log WHERE action='backup.restore'")" = 1
 
-echo "== v1 -> v3 upgrade (migration runner)"
+# ============================================================================ v4
+JSONH=(-H "Accept: application/json")
+jget() { php -r '$j = json_decode((string)file_get_contents("php://stdin"), true); $v = $j; foreach (explode(".", $argv[1]) as $k) { $v = is_array($v) && array_key_exists($k, $v) ? $v[$k] : null; } echo is_bool($v) ? ($v ? "true" : "false") : (is_array($v) ? json_encode($v, JSON_UNESCAPED_UNICODE) : (string)$v);' -- "$1"; }
+export -f jget
+fake_mode() { curl -s -o /dev/null -X POST "$FAKE/__mode" -d "mode=$1"; }
+fake_verifies() { curl -s "$FAKE/__state" | jget verify_calls; }
+# follow the gateway: POST portal/pay -> StartPay (fake) -> our callback URL
+pay_start() { # [extra curl args...] -> sets STARTPAY, TXID
+  req GET "/index.php?r=portal/pay"; T=$(csrf)
+  req POST "/index.php?r=portal/pay" --data-urlencode "_csrf=$T" "$@"
+  STARTPAY="$LOC"; TXID=$(fq "SELECT MAX(id) FROM {p}gateway_transactions")
+}
+pay_return() { # -> sets CBURL (callback URL the gateway redirected to), then requests it with the athlete session
+  CBURL=$(curl -s -o /dev/null -w '%{redirect_url}' "$STARTPAY")
+  req GET "${CBURL#$BASE}"
+}
+login_as admin Admin@12345
+MAINJAR="$JAR"
+
+echo "== v4: settings — public base URL"
+req GET "/index.php?r=settings"; T=$(csrf)
+expect "settings shows public base URL field with detected default" bash -c "grep -q 'name=\"public_base_url\"' '$OUT' && grep -q '127.0.0.1:$PORT/club/' '$OUT'"
+BJ=$(grep -o 'name="billing_j"[^>]*value="[^"]*"' "$OUT" | sed 's/.*value="//; s/"//')
+req POST "/index.php?r=settings/save" --data-urlencode "_csrf=$T" --data-urlencode "currency=toman" --data-urlencode "billing_j=$BJ" --data-urlencode "public_base_url=javascript:alert(1)"
+expect "invalid public base URL rejected" bash -c "grep -q 'field-error' '$OUT' && [[ \"\$(php tests/fixtures/seed_v1.php '$DB_HOST' '$DB_PORT' '$DB_NAME' '$DB_USER' '$DB_PASS' '$DB_PREFIX' --sql \"SELECT COALESCE(MAX(v),'') FROM {p}settings WHERE k='public_base_url'\")\" == '' ]]"
+T=$(csrf)
+req POST "/index.php?r=settings/save" --data-urlencode "_csrf=$T" --data-urlencode "currency=toman" --data-urlencode "billing_j=$BJ" --data-urlencode "public_base_url=HTTPS://Club.Example.ir/gym/index.php"
+expect "public base URL normalised and saved" test "$(fq "SELECT v FROM {p}settings WHERE k='public_base_url'")" = "https://club.example.ir/gym/"
+req GET "/index.php?r=athletes/card&id=$A0"
+expect "card QR link uses the pinned public address" grep -q 'href="https://club.example.ir/gym/index.php?r=checkin' "$OUT"
+req GET "/index.php?r=settings"; T=$(csrf)
+req POST "/index.php?r=settings/save" --data-urlencode "_csrf=$T" --data-urlencode "currency=toman" --data-urlencode "billing_j=$BJ" --data-urlencode "public_base_url="
+expect "public base URL cleared -> auto-detect again" test "$(fq "SELECT v FROM {p}settings WHERE k='public_base_url'")" = ""
+
+echo "== v4: plans & session packs"
+req GET "/index.php?r=plans"
+expect "plans page (empty state)" bash -c "[[ '$CODE' == 200 ]] && grep -q 'هنوز اشتراکی تعریف نشده' '$OUT'"
+req GET "/index.php?r=plans/form"; T=$(csrf)
+req POST "/index.php?r=plans/save" --data-urlencode "_csrf=$T" --data-urlencode "title=بسته نامعتبر" --data-urlencode "kind=sessions" --data-urlencode "duration_days=30" --data-urlencode "sessions=0" --data-urlencode "price=100000" --data-urlencode "is_active=1"
+expect "session pack without sessions rejected" has 'تعداد جلسه بین'
+T=$(csrf)
+req POST "/index.php?r=plans/save" --data-urlencode "_csrf=$T" --data-urlencode "title=بسته ۳ جلسه‌ای" --data-urlencode "kind=sessions" --data-urlencode "duration_days=۶۰" --data-urlencode "sessions=۳" --data-urlencode "price=۳۰۰٬۰۰۰" --data-urlencode "is_active=1"
+req GET "/index.php?r=plans/form"; T=$(csrf)
+req POST "/index.php?r=plans/save" --data-urlencode "_csrf=$T" --data-urlencode "title=باشگاه ماهانه" --data-urlencode "kind=time" --data-urlencode "duration_days=30" --data-urlencode "price=900000" --data-urlencode "is_active=1"
+PACK=$(fq "SELECT id FROM {p}plans WHERE kind='sessions'"); MONTHLY=$(fq "SELECT id FROM {p}plans WHERE kind='time'")
+expect "two plans saved (pack: 3 sessions / 60 days / 300,000)" test "$(fq "SELECT CONCAT(sessions,'|',duration_days,'|',price) FROM {p}plans WHERE id=$PACK")" = "3|60|300000"
+req GET "/index.php?r=athletes/show&id=$A1&tab=plans"
+expect "athlete plans tab renders sell form" bash -c "[[ '$CODE' == 200 ]] && grep -q 'plans/sell' '$OUT' && grep -q 'data-menu' '$OUT'"
+T=$(csrf)
+req POST "/index.php?r=plans/sell" --data-urlencode "_csrf=$T" --data-urlencode "athlete_id=$A1" --data-urlencode "plan_id=$PACK" --data-urlencode "discount=400000"
+expect "discount above the plan price rejected" test "$(fq "SELECT COUNT(*) FROM {p}memberships")" = 0
+req GET "/index.php?r=athletes/show&id=$A1&tab=plans"; T=$(csrf)
+req POST "/index.php?r=plans/sell" --data-urlencode "_csrf=$T" --data-urlencode "athlete_id=$A1" --data-urlencode "plan_id=$PACK" --data-urlencode "discount=۵۰٬۰۰۰"
+MEM=$(fq "SELECT MAX(id) FROM {p}memberships")
+expect "pack sold: membership snapshot (3 sessions, 60 days)" test "$(fq "SELECT CONCAT(kind,'|',sessions_total,'|',sessions_used,'|',DATEDIFF(end_date,start_date)+1) FROM {p}memberships WHERE id=$MEM")" = "sessions|3|0|60"
+expect "plan charge issued (kind plan, 300,000 - 50,000)" test "$(fq "SELECT CONCAT(kind,'|',amount,'|',discount,'|',due_date) FROM {p}charges WHERE membership_id=$MEM")" = "plan|300000|50000|$TODAY_SQL"
+expect "ledger re-allocated after the sale (allocated = min(paid, billed))" test "$(fq "SELECT (SELECT COALESCE(SUM(al.amount),0) FROM {p}payment_allocations al JOIN {p}payments p ON p.id=al.payment_id WHERE p.athlete_id=$A1) = LEAST((SELECT COALESCE(SUM(amount),0) FROM {p}payments WHERE athlete_id=$A1 AND status='ok'), (SELECT COALESCE(SUM(amount-discount),0) FROM {p}charges WHERE athlete_id=$A1 AND status='open'))")" = 1
+req GET "/index.php?r=athletes/form"; T=$(csrf)
+req POST "/index.php?r=athletes/save" -F "_csrf=$T" -F "first_name=مهمان" -F "last_name=اشتراکی" -F "is_active=1"
+AG=$(echo "$LOC" | grep -o 'id=[0-9]*' | grep -o '[0-9]*')
+req GET "/index.php?r=athletes/show&id=$AG&tab=plans"; T=$(csrf)
+req POST "/index.php?r=plans/sell" --data-urlencode "_csrf=$T" --data-urlencode "athlete_id=$AG" --data-urlencode "plan_id=$MONTHLY"
+MEM0=$(fq "SELECT MAX(id) FROM {p}memberships WHERE athlete_id=$AG")
+req GET "/index.php?r=athletes/show&id=$AG&tab=plans"; T=$(csrf)
+req POST "/index.php?r=plans/cancel&id=$MEM0" --data-urlencode "_csrf=$T" --data-urlencode "reason="
+expect "cancel without a reason refused" test "$(fq "SELECT status FROM {p}memberships WHERE id=$MEM0")" = active
+req GET "/index.php?r=athletes/show&id=$AG&tab=plans"; T=$(csrf)
+req POST "/index.php?r=plans/cancel&id=$MEM0" --data-urlencode "_csrf=$T" --data-urlencode "reason=انصراف" --data-urlencode "void_charge=1"
+expect "cancel membership voids its unpaid charge" test "$(fq "SELECT CONCAT(m.status,'|',c.status) FROM {p}memberships m JOIN {p}charges c ON c.membership_id=m.id WHERE m.id=$MEM0")" = "cancelled|void"
+
+echo "== v4: kiosk check-in"
+req GET "/index.php?r=classes/form"; T=$(csrf)
+req POST "/index.php?r=classes/save" --data-urlencode "_csrf=$T" --data-urlencode "title=کلاس همه‌روزه" --data-urlencode "sport_id=$SPORT_ID" \
+  --data-urlencode "days[]=0" --data-urlencode "days[]=1" --data-urlencode "days[]=2" --data-urlencode "days[]=3" --data-urlencode "days[]=4" --data-urlencode "days[]=5" --data-urlencode "days[]=6" \
+  --data-urlencode "start_time=23:00" --data-urlencode "end_time=23:59" --data-urlencode "capacity=5" --data-urlencode "fee=50000" --data-urlencode "fee_period=session" --data-urlencode "is_active=1"
+DAILY=$(echo "$LOC" | grep -o 'id=[0-9]*' | grep -o '[0-9]*')
+req GET "/index.php?r=enrollments"; T=$(csrf)
+req POST "/index.php?r=enrollments/save" --data-urlencode "_csrf=$T" --data-urlencode "athlete_id=$A1" --data-urlencode "class_id=$DAILY"
+req GET "/index.php?r=kiosk"
+expect "kiosk page: 200, camera allowed on this page only" bash -c "[[ '$CODE' == 200 ]] && grep -qi '^permissions-policy: camera=(self)' '$WORK/h.txt' && grep -q 'data-kiosk' '$OUT'"
+req GET "/index.php?r=dashboard"
+expect "other pages keep camera disabled" grep -qi '^permissions-policy: camera=()' "$WORK/h.txt"
+req GET "/index.php?r=kiosk"; T=$(csrf)
+req POST "/index.php?r=kiosk/lookup" "${JSONH[@]}" --data-urlencode "_csrf=$T" --data-urlencode "q=۰۹۱۲۱۱۱۲۲۳۳"
+expect "kiosk: shared mobile -> choose between siblings" bash -c "[[ \$(jget choices < '$OUT') == *'سارا'* && \$(jget choices < '$OUT') == *'علی'* ]]"
+req POST "/index.php?r=kiosk/lookup" "${JSONH[@]}" --data-urlencode "_csrf=$T" --data-urlencode "q=1234"
+expect "kiosk: bad identifier -> 422" test "$CODE" = 422
+req POST "/index.php?r=kiosk/lookup" "${JSONH[@]}" --data-urlencode "_csrf=$T" --data-urlencode "id=$A1"
+expect "kiosk card: pack with 3 sessions, today's class, debt warning" bash -c "[[ \$(jget card.memberships.0.remaining < '$OUT') == 3 && \$(jget card.classes.0.id < '$OUT') == $DAILY && \$(jget card.default_membership < '$OUT') == $MEM && \$(jget html < '$OUT') == *kcard* ]]"
+req GET "/index.php?r=athletes/card&id=$A0"
+QR=$(grep -o 'class="checkin-link" href="[^"]*"' "$OUT" | sed 's/.*href="//; s/"$//; s#&amp;#\&#g')
+req POST "/index.php?r=kiosk/lookup" "${JSONH[@]}" --data-urlencode "_csrf=$T" --data-urlencode "qr=$QR"
+expect "kiosk: card QR identifies the athlete" test "$(jget card.athlete.id < "$OUT")" = "$A0"
+req POST "/index.php?r=kiosk/lookup" "${JSONH[@]}" --data-urlencode "_csrf=$T" --data-urlencode "qr=${QR%k=*}k=0000000000000000"
+expect "kiosk: forged QR tag -> 404" test "$CODE" = 404
+req POST "/index.php?r=kiosk/lookup" "${JSONH[@]}" --data-urlencode "_csrf=$T" --data-urlencode "qr=https://evil.example/?r=checkin&a=$A0"
+expect "kiosk: foreign QR -> 404" test "$CODE" = 404
+req POST "/index.php?r=kiosk/checkin" "${JSONH[@]}" --data-urlencode "_csrf=$T" --data-urlencode "athlete_id=$A1" --data-urlencode "membership_id=$MEM" --data-urlencode "class_id=$DAILY" --data-urlencode "method=qr"
+expect "check-in: session deducted, attendance present" bash -c "[[ \$(jget ok < '$OUT') == true && \$(jget remaining < '$OUT') == 2 ]]"
+expect "check-in row + attendance + per-session charge" test "$(fq "SELECT CONCAT((SELECT sessions_used FROM {p}memberships WHERE id=$MEM),'|',(SELECT status FROM {p}attendance WHERE athlete_id=$A1 AND class_id=$DAILY AND session_date='$TODAY_SQL'),'|',(SELECT COUNT(*) FROM {p}charges WHERE athlete_id=$A1 AND class_id=$DAILY AND status='open'),'|',(SELECT method FROM {p}checkins ORDER BY id DESC LIMIT 1))")" = "1|present|1|qr"
+req POST "/index.php?r=kiosk/checkin" "${JSONH[@]}" --data-urlencode "_csrf=$T" --data-urlencode "athlete_id=$A1" --data-urlencode "membership_id=$MEM" --data-urlencode "class_id=$DAILY"
+expect "same check-in again today -> 409 duplicate, nothing deducted" bash -c "[[ '$CODE' == 409 && \$(jget status < '$OUT') == duplicate ]] && [[ \$(php tests/fixtures/seed_v1.php '$DB_HOST' '$DB_PORT' '$DB_NAME' '$DB_USER' '$DB_PASS' '$DB_PREFIX' --sql 'SELECT sessions_used FROM {p}memberships WHERE id=$MEM') == 1 ]]"
+for i in 2 3; do
+  req POST "/index.php?r=kiosk/checkin" "${JSONH[@]}" --data-urlencode "_csrf=$T" --data-urlencode "athlete_id=$A1" --data-urlencode "membership_id=$MEM" --data-urlencode "force=1"
+done
+expect "forced second/third check-in use up the pack" test "$(fq "SELECT sessions_used FROM {p}memberships WHERE id=$MEM")" = 3
+req POST "/index.php?r=kiosk/checkin" "${JSONH[@]}" --data-urlencode "_csrf=$T" --data-urlencode "athlete_id=$A1" --data-urlencode "membership_id=$MEM" --data-urlencode "force=1"
+expect "used-up pack cannot be deducted again (never below zero)" bash -c "[[ '$CODE' == 422 ]] && [[ \$(php tests/fixtures/seed_v1.php '$DB_HOST' '$DB_PORT' '$DB_NAME' '$DB_USER' '$DB_PASS' '$DB_PREFIX' --sql 'SELECT sessions_used FROM {p}memberships WHERE id=$MEM') == 3 ]]"
+req POST "/index.php?r=kiosk/checkin" "${JSONH[@]}" --data-urlencode "_csrf=$T" --data-urlencode "athlete_id=$A0"
+expect "check-in with nothing chosen is refused" bash -c "[[ '$CODE' == 422 && \$(jget status < '$OUT') == nothing ]]"
+LASTCK=$(fq "SELECT MAX(id) FROM {p}checkins WHERE deducted=1")
+req GET "/index.php?r=kiosk/today"; T=$(csrf)
+expect "admin sees today's check-ins" bash -c "[[ '$CODE' == 200 ]] && grep -q 'سارا' '$OUT'"
+req POST "/index.php?r=kiosk/void" --data-urlencode "_csrf=$T" --data-urlencode "id=$LASTCK"
+expect "voiding a check-in gives the session back" test "$(fq "SELECT CONCAT((SELECT status FROM {p}checkins WHERE id=$LASTCK),'|',(SELECT sessions_used FROM {p}memberships WHERE id=$MEM))")" = "void|2"
+req GET "/index.php?r=kiosk&q=0499370899"
+expect "kiosk works without JavaScript (server-rendered card)" bash -c "[[ '$CODE' == 200 ]] && grep -q 'class=\"kcard' '$OUT' && grep -q 'kiosk/checkin' '$OUT'"
+# coach scope: coach1 has no classes -> the athletes are not theirs
+JAR="$CJAR"
+req GET "/index.php?r=kiosk"; T=$(csrf)
+expect "coach opens the kiosk" test "$CODE" = 200
+req POST "/index.php?r=kiosk/lookup" "${JSONH[@]}" --data-urlencode "_csrf=$T" --data-urlencode "id=$A1"
+expect "coach kiosk: athlete outside their classes -> 404" test "$CODE" = 404
+req POST "/index.php?r=kiosk/lookup" "${JSONH[@]}" --data-urlencode "_csrf=$T" --data-urlencode "q=09121112233"
+expect "coach kiosk: shared mobile resolves only to the coach's own athlete" test "$(jget card.athlete.id < "$OUT")" = "$A0"
+req POST "/index.php?r=kiosk/lookup" "${JSONH[@]}" --data-urlencode "_csrf=$T" --data-urlencode "id=$A0"
+expect "coach kiosk: card for own athlete shows the debt warning read-only (ADR-008)" bash -c "[[ '$CODE' == 200 && \$(jget card.debt < '$OUT') != '' ]]"
+req POST "/index.php?r=kiosk/checkin" "${JSONH[@]}" --data-urlencode "_csrf=$T" --data-urlencode "athlete_id=$A1" --data-urlencode "membership_id=$MEM" --data-urlencode "force=1"
+expect "coach kiosk: check-in for someone else's athlete -> 403" bash -c "[[ '$CODE' == 403 ]] && [[ \$(php tests/fixtures/seed_v1.php '$DB_HOST' '$DB_PORT' '$DB_NAME' '$DB_USER' '$DB_PASS' '$DB_PREFIX' --sql 'SELECT sessions_used FROM {p}memberships WHERE id=$MEM') == 2 ]]"
+JAR="$MAINJAR"
+
+echo "== v4: online payment (fake ZarinPal / Zibal)"
+JAR="$WORK/portal.txt"
+portal_login "09121112233" "Sara@1234"
+expect "athlete signs in (shared mobile + own password)" bash -c "[[ '$CODE' == 303 && '$LOC' == *r=portal ]]"
+req GET "/index.php?r=portal/pay"
+expect "portal pay: disabled until the admin enables a gateway" has 'پرداخت آنلاین فعال نیست'
+T=$(csrf)
+req POST "/index.php?r=portal/pay" --data-urlencode "_csrf=$T" --data-urlencode "mode=all"
+expect "POST portal/pay refused while disabled" bash -c "[[ '$CODE' == 303 && '$LOC' == *r=portal/finance ]] && [[ \$(php tests/fixtures/seed_v1.php '$DB_HOST' '$DB_PORT' '$DB_NAME' '$DB_USER' '$DB_PASS' '$DB_PREFIX' --sql 'SELECT COUNT(*) FROM {p}gateway_transactions') == 0 ]]"
+JAR="$MAINJAR"
+req GET "/index.php?r=settings"; T=$(csrf)
+req POST "/index.php?r=settings/payment" --data-urlencode "_csrf=$T" --data-urlencode "gateway=zarinpal" --data-urlencode "merchant=not-a-uuid"
+expect "malformed ZarinPal merchant id rejected" test "$(fq "SELECT v FROM {p}settings WHERE k='pay_gateway'")" = none
+req GET "/index.php?r=settings"; T=$(csrf)
+req POST "/index.php?r=settings/payment" --data-urlencode "_csrf=$T" --data-urlencode "gateway=zarinpal" --data-urlencode "sandbox=1" --data-urlencode "merchant=1a2b3c4d-1111-4222-8333-123456789abc"
+expect "gateway enabled (sandbox), merchant id stored encrypted" bash -c "[[ \$(php tests/fixtures/seed_v1.php '$DB_HOST' '$DB_PORT' '$DB_NAME' '$DB_USER' '$DB_PASS' '$DB_PREFIX' --sql \"SELECT CONCAT(v, '|', (SELECT LEFT(v,3) FROM {p}settings WHERE k='pay_merchant')) FROM {p}settings WHERE k='pay_gateway'\") =~ ^zarinpal\|(s1|o1):$ ]]"
+req GET "/index.php?r=settings"
+expect "merchant id never rendered back" bash -c "! grep -q '1a2b3c4d-1111' '$OUT'"
+JAR="$WORK/portal.txt"
+BAL1=$(fq "SELECT (SELECT COALESCE(SUM(amount-discount),0) FROM {p}charges WHERE athlete_id=$A1 AND status='open') - (SELECT COALESCE(SUM(amount),0) FROM {p}payments WHERE athlete_id=$A1 AND status='ok')")
+req GET "/index.php?r=portal/pay"
+expect "pay page: CSP allows the form to go to the gateway only" bash -c "[[ '$CODE' == 200 ]] && grep -i '^content-security-policy' '$WORK/h.txt' | grep -q \"form-action 'self' $FAKE\""
+OTHER=$(fq "SELECT MIN(id) FROM {p}charges WHERE athlete_id=$A0 AND status='open'")
+pay_start --data-urlencode "mode=charges" --data-urlencode "charges[]=$OTHER" --data-urlencode "amount=1000"
+expect "paying another athlete's charge is impossible (no transaction, amount from the browser ignored)" bash -c "[[ '$LOC' == *r=portal/pay ]] && [[ \$(php tests/fixtures/seed_v1.php '$DB_HOST' '$DB_PORT' '$DB_NAME' '$DB_USER' '$DB_PASS' '$DB_PREFIX' --sql 'SELECT COUNT(*) FROM {p}gateway_transactions') == 0 ]]"
+fake_mode ok
+pay_start --data-urlencode "mode=all" --data-urlencode "amount=1000"
+expect "start: redirect to the gateway StartPay page, tx pending with the server amount" bash -c "[[ '$STARTPAY' == $FAKE/sandbox.zarinpal.com/pg/StartPay/A* ]] && [[ \$(php tests/fixtures/seed_v1.php '$DB_HOST' '$DB_PORT' '$DB_NAME' '$DB_USER' '$DB_PASS' '$DB_PREFIX' --sql 'SELECT CONCAT(status,\"|\",amount) FROM {p}gateway_transactions WHERE id=$TXID') == \"pending|$BAL1\" ]]"
+expect "gateway got Rial = Toman x 10, IRR, our callback URL" bash -c "curl -s '$FAKE/__state' | grep -Eq '\"amount\": ?$((BAL1 * 10))' && curl -s '$FAKE/__state' | grep -q 'r=pay/callback'"
+pay_return
+expect "callback: success page" bash -c "[[ '$CODE' == 200 ]] && grep -q 'پرداخت موفق بود' '$OUT'"
+expect "payment recorded once: method online, gateway ref, linked to tx" test "$(fq "SELECT CONCAT(p.method,'|',p.amount,'|',p.reference=t.ref_id,'|',t.status) FROM {p}gateway_transactions t JOIN {p}payments p ON p.id=t.payment_id WHERE t.id=$TXID")" = "online|$BAL1|1|paid"
+expect "allocated FIFO like a manual payment: balance now 0" test "$(fq "SELECT (SELECT COALESCE(SUM(amount-discount),0) FROM {p}charges WHERE athlete_id=$A1 AND status='open') - (SELECT COALESCE(SUM(amount),0) FROM {p}payments WHERE athlete_id=$A1 AND status='ok')")" = 0
+VC=$(fake_verifies); PCOUNT=$(fq "SELECT COUNT(*) FROM {p}payments")
+req GET "${CBURL#$BASE}"
+expect "replayed callback: same result, no second payment, no second verify" bash -c "grep -q 'پرداخت موفق بود' '$OUT' && [[ \$(php tests/fixtures/seed_v1.php '$DB_HOST' '$DB_PORT' '$DB_NAME' '$DB_USER' '$DB_PASS' '$DB_PREFIX' --sql 'SELECT COUNT(*) FROM {p}payments') == $PCOUNT && \$(curl -s '$FAKE/__state' | php -r 'echo json_decode(stream_get_contents(STDIN), true)[\"verify_calls\"];') == $VC ]]"
+PAYID=$(fq "SELECT payment_id FROM {p}gateway_transactions WHERE id=$TXID")
+req GET "/index.php?r=portal/receipt&id=$PAYID"
+expect "athlete's receipt shows online method + tracking number" bash -c "[[ '$CODE' == 200 ]] && grep -q 'درگاه آنلاین' '$OUT'"
+# new debt for the failure cases
+JAR="$MAINJAR"; req GET "/index.php?r=athletes/show&id=$A1&tab=plans"; T=$(csrf)
+req POST "/index.php?r=plans/sell" --data-urlencode "_csrf=$T" --data-urlencode "athlete_id=$A1" --data-urlencode "plan_id=$MONTHLY"
+JAR="$WORK/portal.txt"
+pay_start --data-urlencode "mode=all"
+TAMP="${STARTPAY##*/}"
+CB=$(curl -s -o /dev/null -w '%{redirect_url}' "$STARTPAY")
+req GET "$(echo "${CB#$BASE}" | sed 's/Authority=[A-Za-z0-9]*/Authority=A000000000000000000000000000000FORGED/')"
+expect "tampered authority: rejected, tx stays pending, no verify" bash -c "grep -q 'مطابقت ندارد' '$OUT' && [[ \$(php tests/fixtures/seed_v1.php '$DB_HOST' '$DB_PORT' '$DB_NAME' '$DB_USER' '$DB_PASS' '$DB_PREFIX' --sql 'SELECT status FROM {p}gateway_transactions WHERE id=$TXID') == pending ]]"
+req GET "$(echo "${CB#$BASE}" | sed 's/&k=[a-f0-9]*/\&k=00000000000000000000000000000000/')"
+expect "wrong callback token: transaction not found" has 'تراکنش معتبر نیست'
+fq "UPDATE {p}gateway_transactions SET amount = amount + 1000 WHERE id=$TXID" >/dev/null
+req GET "${CB#$BASE}"
+expect "amount mismatch at verify (ZarinPal -50): failed, no payment" bash -c "[[ \$(php tests/fixtures/seed_v1.php '$DB_HOST' '$DB_PORT' '$DB_NAME' '$DB_USER' '$DB_PASS' '$DB_PREFIX' --sql 'SELECT CONCAT(status,\"|\",COALESCE(payment_id,0),\"|\",gateway_code) FROM {p}gateway_transactions WHERE id=$TXID') == 'failed|0|-50' ]]"
+fake_mode cancel
+pay_start --data-urlencode "mode=all"; pay_return
+expect "cancelled at the gateway (Status=NOK): cancelled, no payment" bash -c "grep -q 'پرداخت تکمیل نشد' '$OUT' && [[ \$(php tests/fixtures/seed_v1.php '$DB_HOST' '$DB_PORT' '$DB_NAME' '$DB_USER' '$DB_PASS' '$DB_PREFIX' --sql 'SELECT CONCAT(status,\"|\",COALESCE(payment_id,0)) FROM {p}gateway_transactions WHERE id=$TXID') == 'cancelled|0' ]]"
+fake_mode fail_verify
+pay_start --data-urlencode "mode=all"; pay_return
+expect "verify declined (-51): failed" test "$(fq "SELECT status FROM {p}gateway_transactions WHERE id=$TXID")" = failed
+fake_mode ok
+pay_start --data-urlencode "mode=all"
+ABANDON=$TXID
+expect "abandoned tab: tx pending" test "$(fq "SELECT status FROM {p}gateway_transactions WHERE id=$ABANDON")" = pending
+curl -s -o /dev/null "$STARTPAY"   # paid at the gateway, but the athlete never came back
+JAR="$MAINJAR"
+req GET "/index.php?r=pay/transactions"; T=$(csrf)
+expect "admin transaction log lists statuses" bash -c "[[ '$CODE' == 200 ]] && grep -q 'ناموفق' '$OUT' && grep -q 'لغو شده' '$OUT' && grep -q 'بررسی دوباره' '$OUT'"
+req POST "/index.php?r=pay/recheck" --data-urlencode "_csrf=$T" --data-urlencode "id=$ABANDON"
+expect "admin re-check (reconciliation) records the abandoned payment" test "$(fq "SELECT CONCAT(t.status,'|',p.method) FROM {p}gateway_transactions t JOIN {p}payments p ON p.id=t.payment_id WHERE t.id=$ABANDON")" = "paid|online"
+req GET "/index.php?r=pay/transactions"; T=$(csrf)
+req POST "/index.php?r=pay/recheck" --data-urlencode "_csrf=$T" --data-urlencode "id=$ABANDON"
+expect "re-check of a paid tx is a no-op" test "$(fq "SELECT COUNT(*) FROM {p}payments WHERE id IN (SELECT payment_id FROM {p}gateway_transactions WHERE id=$ABANDON)")" = 1
+expect "admin notified of the online payment" test "$(fq "SELECT COUNT(*) FROM {p}notifications WHERE kind='payment' AND dedupe_key='pay:$ABANDON'")" -ge 1
+# Zibal driver
+req GET "/index.php?r=settings"; T=$(csrf)
+req POST "/index.php?r=settings/payment" --data-urlencode "_csrf=$T" --data-urlencode "gateway=zibal" --data-urlencode "sandbox=1"
+req GET "/index.php?r=athletes/show&id=$A1&tab=plans"; T=$(csrf)
+req POST "/index.php?r=plans/sell" --data-urlencode "_csrf=$T" --data-urlencode "athlete_id=$A1" --data-urlencode "plan_id=$PACK"
+JAR="$WORK/portal.txt"
+fake_mode mismatch
+pay_start --data-urlencode "mode=all"; pay_return
+expect "Zibal: verified amount differs -> failed, no payment" bash -c "[[ \$(php tests/fixtures/seed_v1.php '$DB_HOST' '$DB_PORT' '$DB_NAME' '$DB_USER' '$DB_PASS' '$DB_PREFIX' --sql 'SELECT CONCAT(gateway,\"|\",status,\"|\",COALESCE(payment_id,0)) FROM {p}gateway_transactions WHERE id=$TXID') == 'zibal|failed|0' ]]"
+expect "Zibal sandbox uses the test merchant" bash -c "curl -s '$FAKE/__state' | grep -Eq '\"merchant\": ?\"zibal\"'"
+fake_mode ok
+pay_start --data-urlencode "mode=charges" --data-urlencode "charges[]=$(fq "SELECT MAX(id) FROM {p}charges WHERE athlete_id=$A1 AND status='open'")"
+ZQ=$(fq "SELECT amount FROM {p}gateway_transactions WHERE id=$TXID")
+pay_return
+expect "Zibal: success, choosing the newest charge pays every older one too (FIFO)" bash -c "grep -q 'پرداخت موفق بود' '$OUT' && [[ \$(php tests/fixtures/seed_v1.php '$DB_HOST' '$DB_PORT' '$DB_NAME' '$DB_USER' '$DB_PASS' '$DB_PREFIX' --sql 'SELECT CONCAT(status,\"|\",amount) FROM {p}gateway_transactions WHERE id=$TXID') == 'paid|$ZQ' ]]"
+req GET "${CBURL#$BASE}"
+expect "Zibal replay: still one payment" test "$(fq "SELECT COUNT(*) FROM {p}gateway_transactions WHERE payment_id IS NOT NULL")" = 3
+req GET "/index.php?r=pay/transactions"
+expect "athlete session cannot open the admin transaction log" bash -c "[[ '$CODE' == 303 && '$LOC' == *r=auth/login ]]"
+JAR="$CJAR"
+for r in pay/transactions plans "plans/form" analytics "analytics/csv&type=payroll" "analytics/statement&coach=1" kiosk/today notifications; do
+  req GET "/index.php?r=$r"
+  if [[ "$r" == notifications ]]; then expect "coach GET $r -> 200 (own notifications)" test "$CODE" = 200; else expect "coach GET $r -> 403" test "$CODE" = 403; fi
+done
+req GET "/index.php?r=dashboard"; T=$(csrf)
+for r in pay/recheck plans/sell plans/cancel kiosk/void settings/payment; do
+  req POST "/index.php?r=$r" --data-urlencode "_csrf=$T" --data-urlencode "id=1"
+  expect "coach POST $r -> 403" test "$CODE" = 403
+done
+JAR="$MAINJAR"
+
+echo "== v4: athlete password reset by SMS code"
+JAR="$WORK/portal.txt"; rm -f "$JAR"
+req GET "/index.php?r=portal/forgot"
+expect "log-only SMS: reset page says to contact the club" bash -c "[[ '$CODE' == 200 ]] && grep -q 'با باشگاه تماس بگیرید' '$OUT' && ! grep -q 'name=\"code\"' '$OUT'"
+req GET "/index.php?r=portal/login"
+expect "portal login links to password reset" has 'portal/forgot'
+start_server 0
+JAR="$MAINJAR"
+req GET "/index.php?r=sms"; T=$(csrf)
+req POST "/index.php?r=sms/settings" --data-urlencode "_csrf=$T" --data-urlencode "driver=kavenegar" --data-urlencode "api_key=TESTKEY123" --data-urlencode "sender=10004346" --data-urlencode "interval=7"
+req GET "/index.php?r=athletes/show&id=$A0"; T=$(csrf)
+req POST "/index.php?r=athletes/portal&id=$A0" --data-urlencode "_csrf=$T" --data-urlencode "do=password" --data-urlencode "password=Athlete@123" --data-urlencode "password2=Athlete@123"
+JAR="$WORK/portal.txt"; rm -f "$JAR"
+req GET "/index.php?r=portal/forgot"; T=$(csrf)
+req POST "/index.php?r=portal/forgot" --data-urlencode "_csrf=$T" --data-urlencode "action=send" --data-urlencode "login=۰۴۹۹۳۷۰۸۹۹"
+INFO_KNOWN=$(grep -o 'flash-info" role="status">[^<]*' "$OUT" | sed 's/.*>//')
+OTP=$(curl -s "$FAKE/__sms" | php -r '$m = json_decode(stream_get_contents(STDIN), true); $last = end($m); preg_match("/\d{6}/", $last["text"] ?? "", $x); echo $x[0] ?? "";')
+expect "reset code sent by SMS (6 digits) and the form asks for it" bash -c "[[ '$OTP' =~ ^[0-9]{6}$ ]] && grep -q 'name=\"code\"' '$OUT'"
+expect "code stored as HMAC only, masked in the SMS log" test "$(fq "SELECT CONCAT(LENGTH(r.code_hash),'|',(SELECT body LIKE '%******%' FROM {p}sms_log WHERE kind='otp' ORDER BY id DESC LIMIT 1),'|',(SELECT COUNT(*) FROM {p}sms_log WHERE body LIKE '%$OTP%')) FROM {p}password_resets r ORDER BY r.id DESC LIMIT 1")" = "64|1|0"
+T=$(csrf)
+req POST "/index.php?r=portal/forgot" --data-urlencode "_csrf=$T" --data-urlencode "action=send" --data-urlencode "login=0499370899"
+expect "second request within a minute -> wait (no new code)" bash -c "grep -q 'یک دقیقه صبر کنید' '$OUT' && [[ \$(php tests/fixtures/seed_v1.php '$DB_HOST' '$DB_PORT' '$DB_NAME' '$DB_USER' '$DB_PASS' '$DB_PREFIX' --sql 'SELECT COUNT(*) FROM {p}password_resets') == 1 ]]"
+T=$(csrf)
+req POST "/index.php?r=portal/forgot" --data-urlencode "_csrf=$T" --data-urlencode "action=reset" --data-urlencode "code=$OTP" --data-urlencode "password=short" --data-urlencode "password2=short"
+expect "weak new password refused (code not spent)" bash -c "grep -q 'حداقل ۸ کاراکتر' '$OUT' && [[ \$(php tests/fixtures/seed_v1.php '$DB_HOST' '$DB_PORT' '$DB_NAME' '$DB_USER' '$DB_PASS' '$DB_PREFIX' --sql 'SELECT COUNT(*) FROM {p}password_resets WHERE used_at IS NULL') == 1 ]]"
+for i in 1 2 3 4 5; do
+  T=$(csrf); req POST "/index.php?r=portal/forgot" --data-urlencode "_csrf=$T" --data-urlencode "action=reset" --data-urlencode "code=00000$i" --data-urlencode "password=Reset@2027" --data-urlencode "password2=Reset@2027"
+done
+T=$(csrf); req POST "/index.php?r=portal/forgot" --data-urlencode "_csrf=$T" --data-urlencode "action=reset" --data-urlencode "code=$OTP" --data-urlencode "password=Reset@2027" --data-urlencode "password2=Reset@2027"
+expect "5 wrong codes burn the code (even the right one fails after)" bash -c "grep -q 'کد درست نیست' '$OUT' && [[ \$(php tests/fixtures/seed_v1.php '$DB_HOST' '$DB_PORT' '$DB_NAME' '$DB_USER' '$DB_PASS' '$DB_PREFIX' --sql 'SELECT COUNT(*) FROM {p}password_resets WHERE used_at IS NULL') == 0 ]]"
+fq "UPDATE {p}login_attempts SET attempted_at = attempted_at - INTERVAL 2 MINUTE WHERE username LIKE 'r:%'" >/dev/null
+T=$(csrf); req POST "/index.php?r=portal/forgot" --data-urlencode "_csrf=$T" --data-urlencode "action=resend"
+OTP2=$(curl -s "$FAKE/__sms" | php -r '$m = json_decode(stream_get_contents(STDIN), true); $last = end($m); preg_match("/\d{6}/", $last["text"] ?? "", $x); echo $x[0] ?? "";')
+fq "UPDATE {p}password_resets SET expires_at = NOW() - INTERVAL 1 MINUTE WHERE used_at IS NULL" >/dev/null
+T=$(csrf); req POST "/index.php?r=portal/forgot" --data-urlencode "_csrf=$T" --data-urlencode "action=reset" --data-urlencode "code=$OTP2" --data-urlencode "password=Reset@2027" --data-urlencode "password2=Reset@2027"
+expect "expired code refused" has 'کد درست نیست'
+fq "UPDATE {p}login_attempts SET attempted_at = attempted_at - INTERVAL 2 MINUTE WHERE username LIKE 'r:%'" >/dev/null
+T=$(csrf); req POST "/index.php?r=portal/forgot" --data-urlencode "_csrf=$T" --data-urlencode "action=resend"
+OTP3=$(curl -s "$FAKE/__sms" | php -r '$m = json_decode(stream_get_contents(STDIN), true); $last = end($m); preg_match("/\d{6}/", $last["text"] ?? "", $x); echo $x[0] ?? "";')
+T=$(csrf); req POST "/index.php?r=portal/forgot" --data-urlencode "_csrf=$T" --data-urlencode "action=reset" --data-urlencode "code=$OTP3" --data-urlencode "password=Reset@2027" --data-urlencode "password2=Reset@2027"
+expect "right code + strong password: reset and signed in" bash -c "[[ '$CODE' == 303 && '$LOC' == *r=portal ]]"
+portal_login "0499370899" "Reset@2027"
+expect "new password works" bash -c "[[ '$CODE' == 303 && '$LOC' == *r=portal ]]"
+rm -f "$JAR"; req GET "/index.php?r=portal/forgot"; T=$(csrf)
+fq "UPDATE {p}login_attempts SET attempted_at = attempted_at - INTERVAL 2 MINUTE WHERE username LIKE 'r:%'" >/dev/null
+req POST "/index.php?r=portal/forgot" --data-urlencode "_csrf=$T" --data-urlencode "action=send" --data-urlencode "login=0012345679"
+expect "unknown identifier: same answer as a known one (no enumeration)" bash -c "grep -q 'flash-info' '$OUT' && [[ \"\$(grep -o 'flash-info\" role=\"status\">[^<]*' '$OUT' | sed 's/.*>//')\" == \"$INFO_KNOWN\" ]]"
+NRESET=$(fq "SELECT COUNT(*) FROM {p}password_resets")
+rm -f "$JAR"; req GET "/index.php?r=portal/forgot"; T=$(csrf)
+req POST "/index.php?r=portal/forgot" --data-urlencode "_csrf=$T" --data-urlencode "action=send" --data-urlencode "login=09121112233"
+expect "shared mobile: no code issued, SMS says to use the national code" bash -c "[[ \$(php tests/fixtures/seed_v1.php '$DB_HOST' '$DB_PORT' '$DB_NAME' '$DB_USER' '$DB_PASS' '$DB_PREFIX' --sql 'SELECT COUNT(*) FROM {p}password_resets') == $NRESET ]] && curl -s '$FAKE/__sms' | grep -q 'کد ملی'"
+fq "UPDATE {p}login_attempts SET attempted_at = attempted_at - INTERVAL 2 MINUTE WHERE username LIKE 'r:%'" >/dev/null
+for i in 1 2 3; do
+  rm -f "$JAR"; req GET "/index.php?r=portal/forgot"; T=$(csrf)
+  req POST "/index.php?r=portal/forgot" --data-urlencode "_csrf=$T" --data-urlencode "action=send" --data-urlencode "login=0012345679"
+  fq "UPDATE {p}login_attempts SET attempted_at = attempted_at - INTERVAL 2 MINUTE WHERE username LIKE 'r:%'" >/dev/null
+done
+expect "more than 3 requests an hour for one identifier -> 429" test "$CODE" = 429
+portal_login "0499370899" "Reset@2027"
+expect "reset throttling never locks normal sign-in" bash -c "[[ '$CODE' == 303 && '$LOC' == *r=portal ]]"
+JAR="$WORK/staff-after-otp.txt"; login_as admin Admin@12345
+expect "... nor staff sign-in from the same IP" bash -c "[[ '$CODE' == 303 && '$LOC' == *r=dashboard ]]"
+start_server 1
+JAR="$MAINJAR"
+
+echo "== v4: notifications, analytics, payroll, PWA"
+fq "DELETE FROM {p}settings WHERE k='notify_daily_on'" >/dev/null
+login_as admin Admin@12345; MAINJAR="$JAR"
+req GET "/index.php?r=dashboard"
+expect "bell shows unread count" bash -c "grep -q 'data-bell-count' '$OUT' && ! grep -q 'data-bell-count hidden' '$OUT'"
+expect "daily pass: birthday + expiring-plan + overdue notifications" test "$(fq "SELECT GROUP_CONCAT(DISTINCT kind ORDER BY kind) FROM {p}notifications WHERE kind IN ('birthday','plan','payment') AND user_id=1")" = "birthday,payment,plan"
+echo "     notifications: $(fq "SELECT GROUP_CONCAT(CONCAT(kind,':',dedupe_key)) FROM {p}notifications WHERE user_id=1")"
+req GET "/index.php?r=notifications"; T=$(csrf)
+expect "notification center lists them" bash -c "[[ '$CODE' == 200 ]] && grep -q 'پرداخت آنلاین' '$OUT' && grep -q 'تولد' '$OUT'"
+NID=$(fq "SELECT MIN(id) FROM {p}notifications WHERE user_id=1")
+JAR="$CJAR"; req GET "/index.php?r=notifications"; T2=$(csrf)
+req POST "/index.php?r=notifications/read" --data-urlencode "_csrf=$T2" --data-urlencode "id=$NID"
+expect "a coach cannot mark the admin's notification read" test "$(fq "SELECT read_at IS NULL FROM {p}notifications WHERE id=$NID")" = 1
+JAR="$MAINJAR"
+req POST "/index.php?r=notifications/read" --data-urlencode "_csrf=$T" --data-urlencode "id=$NID" --data-urlencode "go=1"
+expect "opening a notification marks it read and follows its link" bash -c "[[ '$CODE' == 303 && '$LOC' == *index.php?r=* ]] && [[ \$(php tests/fixtures/seed_v1.php '$DB_HOST' '$DB_PORT' '$DB_NAME' '$DB_USER' '$DB_PASS' '$DB_PREFIX' --sql 'SELECT read_at IS NOT NULL FROM {p}notifications WHERE id=$NID') == 1 ]]"
+req GET "/index.php?r=notifications"; T=$(csrf)
+req POST "/index.php?r=notifications/read" "${JSONH[@]}" --data-urlencode "_csrf=$T"
+expect "mark all read -> unread 0 (JSON)" test "$(jget unread < "$OUT")" = 0
+req GET "/index.php?r=notifications/count"
+expect "bell count endpoint (JSON, no-store)" bash -c "[[ \$(jget unread < '$OUT') == 0 ]] && grep -qi '^cache-control: private, no-store' '$WORK/h.txt'"
+for t in attendance members revenue payroll; do
+  req GET "/index.php?r=analytics&tab=$t"
+  expect "analytics $t -> 200" bash -c "[[ '$CODE' == 200 ]] && grep -q 'class=\"page-title\"' '$OUT'"
+done
+req GET "/index.php?r=analytics&tab=revenue"
+expect "revenue splits plans vs classes (plan revenue present)" bash -c "grep -q 'اشتراک' '$OUT' && grep -q 'بسته ۳ جلسه‌ای' '$OUT'"
+for t in attendance coaches members revenue payroll; do
+  curl -s -b "$JAR" -D "$WORK/csvh.txt" -o "$WORK/an.csv" "$BASE/index.php?r=analytics/csv&type=$t"
+  expect "analytics CSV $t" bash -c "grep -qi 'text/csv' '$WORK/csvh.txt' && [[ \$(wc -l < '$WORK/an.csv') -ge 1 ]]"
+done
+CID=$(fq "SELECT id FROM {p}coaches LIMIT 1")
+req GET "/index.php?r=coaches/form&id=$CID"; T=$(csrf)
+req POST "/index.php?r=coaches/save&id=$CID" --data-urlencode "_csrf=$T" --data-urlencode "full_name=مربی آزمایشی" --data-urlencode "is_active=1" --data-urlencode "pay_mode=percent" --data-urlencode "pay_rate=150" \
+  --data-urlencode "username=coach1" --data-urlencode "login_active=1"
+expect "payroll: percent over 100 rejected" test "$(fq "SELECT pay_mode FROM {p}coaches WHERE id=$CID")" = none
+T=$(csrf)
+req POST "/index.php?r=coaches/save&id=$CID" --data-urlencode "_csrf=$T" --data-urlencode "full_name=مربی آزمایشی" --data-urlencode "is_active=1" --data-urlencode "pay_mode=session" --data-urlencode "pay_rate=۲۰۰٬۰۰۰" \
+  --data-urlencode "username=coach1" --data-urlencode "login_active=1"
+expect "payroll: per-session rate saved" test "$(fq "SELECT CONCAT(pay_mode,'|',pay_rate) FROM {p}coaches WHERE id=$CID")" = "session|200000"
+fq "UPDATE {p}classes SET coach_id=$CID WHERE id=$DAILY" >/dev/null
+req GET "/index.php?r=analytics&tab=payroll"
+expect "payroll: 1 session held x 200,000" bash -c "grep -q '۲۰۰٬۰۰۰' '$OUT'"
+req GET "/index.php?r=analytics/statement&coach=$CID"
+expect "printable monthly payroll statement" bash -c "[[ '$CODE' == 200 ]] && grep -q 'صورت‌حساب حق‌الزحمه' '$OUT' && grep -q 'کلاس همه‌روزه' '$OUT'"
+req GET "/index.php?r=analytics/statement&coach=999999"
+expect "statement for unknown coach -> 404" test "$CODE" = 404
+req GET "/index.php?r=pwa/manifest&app=staff"
+expect "PWA manifest (staff): JSON, standalone, 192+512+maskable icons" bash -c "grep -qi '^content-type: application/manifest+json' '$WORK/h.txt' && [[ \$(jget display < '$OUT') == standalone && \$(jget icons.2.purpose < '$OUT') == maskable && \$(jget start_url < '$OUT') == *r=dashboard* ]]"
+rm -f "$WORK/anon.txt"; curl -s -o "$WORK/pm.json" "$BASE/index.php?r=pwa/manifest&app=portal"
+expect "PWA manifest (portal) served without a session" bash -c "[[ \$(jget start_url < '$WORK/pm.json') == *r=portal* && \$(jget scope < '$WORK/pm.json') == ./ ]]"
+curl -s -D "$WORK/swh.txt" -o "$WORK/sw.js" "$BASE/sw.js"
+expect "service worker served from the app root, caches the shell only" bash -c "grep -qi 'javascript' '$WORK/swh.txt' && grep -q 'offline.html' '$WORK/sw.js' && grep -q \"mode === 'navigate'\" '$WORK/sw.js'"
+for f in offline.html assets/img/icon-192.png assets/img/icon-512.png assets/img/icon-maskable-512.png assets/js/vendor/jsQR.js assets/js/kiosk.js; do
+  expect "static $f -> 200" test "$(curl -s -o /dev/null -w '%{http_code}' "$BASE/$f")" = 200
+done
+req GET "/index.php?r=dashboard"
+expect "staff pages link the manifest and register the SW" bash -c "grep -q 'rel=\"manifest\"' '$OUT' && grep -q 'data-sw=' '$OUT'"
+rm -f "$WORK/anon.txt"
+for r in kiosk plans analytics pay/transactions notifications "kiosk/lookup"; do
+  CODE=$(curl -s -o /dev/null -w '%{http_code}' "$BASE/index.php?r=$r"); LOC=$(curl -s -o /dev/null -w '%{redirect_url}' "$BASE/index.php?r=$r")
+  expect "anonymous GET $r -> sign-in" bash -c "[[ '$CODE' == 303 && '$LOC' == *r=auth/login ]]"
+done
+CODE=$(curl -s -o /dev/null -w '%{http_code}' "$BASE/index.php?r=portal/pay"); LOC=$(curl -s -o /dev/null -w '%{redirect_url}' "$BASE/index.php?r=portal/pay")
+expect "anonymous GET portal/pay -> portal sign-in" bash -c "[[ '$CODE' == 303 && '$LOC' == *r=portal/login ]]"
+expect "backup includes the v4 tables" bash -c "php -r 'require \"app/core/Backup.php\"; echo implode(\",\", Backup::TABLES);' | grep -q 'memberships,charges' && php -r 'require \"app/core/Backup.php\"; echo implode(\",\", Backup::TABLES);' | grep -q 'gateway_transactions'"
+
+
+echo "== v1 -> v4 upgrade (migration runner)"
 V1P="up$(date +%s)_"
 APP1="$DOC/old"; mkdir -p "$APP1" && unzip -q "$WORK/gym.zip" -d "$APP1"
 php tests/fixtures/seed_v1.php "$DB_HOST" "$DB_PORT" "$DB_NAME" "$DB_USER" "$DB_PASS" "$V1P" >/dev/null || fail "seed v1 install"
@@ -545,11 +925,11 @@ req POST "/index.php?r=auth/login" --data-urlencode "_csrf=$T" --data-urlencode 
 req GET "/index.php?r=dashboard"
 expect "v1 install: admin is sent to the upgrade screen" bash -c "[[ '$CODE' == 303 && '$LOC' == *r=system/upgrade ]]"
 req GET "/index.php?r=system/upgrade"
-expect "upgrade screen shows pending version 1 -> 3" bash -c "[[ '$CODE' == 200 ]] && grep -q 'اجرای به‌روزرسانی' '$OUT'"
+expect "upgrade screen shows pending version 1 -> 4" bash -c "[[ '$CODE' == 200 ]] && grep -q 'اجرای به‌روزرسانی' '$OUT'"
 T=$(csrf)
 req POST "/index.php?r=system/migrate" --data-urlencode "_csrf=$T"
 expect "one-click migration redirects to dashboard" bash -c "[[ '$CODE' == 303 && '$LOC' == *r=dashboard ]]"
-expect "schema_version = 3 after upgrade" test "$(q "SELECT v FROM {p}settings WHERE k='schema_version'")" = 3
+expect "schema_version = 4 after upgrade" test "$(q "SELECT v FROM {p}settings WHERE k='schema_version'")" = 4
 req GET "/index.php?r=dashboard"
 expect "dashboard works after upgrade" bash -c "[[ '$CODE' == 200 ]] && grep -q 'kpi-strip' '$OUT'"
 expect "v1 data kept (athlete still listed)" bash -c "curl -s -b '$JAR' '$BASE/index.php?r=athletes' | grep -q 'مهدی قدیمی'"
@@ -558,14 +938,14 @@ expect "no back-dated tuition for pre-upgrade cycles" test "$(q "SELECT COUNT(*)
 q "UPDATE {p}settings SET v='1' WHERE k='schema_version'" >/dev/null
 req GET "/index.php?r=system/upgrade"; T=$(csrf)
 req POST "/index.php?r=system/migrate" --data-urlencode "_csrf=$T"
-expect "re-running the migration is idempotent" bash -c "[[ '$CODE' == 303 && '$LOC' == *r=dashboard ]] && [[ \$(php tests/fixtures/seed_v1.php '$DB_HOST' '$DB_PORT' '$DB_NAME' '$DB_USER' '$DB_PASS' '$V1P' --sql \"SELECT v FROM {p}settings WHERE k='schema_version'\") == 3 ]]"
+expect "re-running the migration is idempotent" bash -c "[[ '$CODE' == 303 && '$LOC' == *r=dashboard ]] && [[ \$(php tests/fixtures/seed_v1.php '$DB_HOST' '$DB_PORT' '$DB_NAME' '$DB_USER' '$DB_PASS' '$V1P' --sql \"SELECT v FROM {p}settings WHERE k='schema_version'\") == 4 ]]"
 php tests/fixtures/seed_v1.php "$DB_HOST" "$DB_PORT" "$DB_NAME" "$DB_USER" "$DB_PASS" "$DB_PREFIX" --columns > "$WORK/schema-fresh.txt"
 php tests/fixtures/seed_v1.php "$DB_HOST" "$DB_PORT" "$DB_NAME" "$DB_USER" "$DB_PASS" "$V1P" --columns > "$WORK/schema-upgraded.txt"
-if diff -u "$WORK/schema-fresh.txt" "$WORK/schema-upgraded.txt" > "$WORK/schema.diff"; then pass "v1->v3 upgraded schema == fresh v3 schema ($(wc -l < "$WORK/schema-fresh.txt") columns+indexes)"; else fail "v1->v3 upgraded schema == fresh v3 schema"; head -30 "$WORK/schema.diff"; fi
+if diff -u "$WORK/schema-fresh.txt" "$WORK/schema-upgraded.txt" > "$WORK/schema.diff"; then pass "v1->v4 upgraded schema == fresh v4 schema ($(wc -l < "$WORK/schema-fresh.txt") columns+indexes)"; else fail "v1->v4 upgraded schema == fresh v4 schema"; head -30 "$WORK/schema.diff"; fi
 BASE="$OLDBASE"; JAR="$MAINJAR"
 
 
-echo "== v2 -> v3 upgrade with data"
+echo "== v2 -> v4 upgrade with data"
 V2P="uptwo$(date +%s)_"
 APP2="$DOC/v2"; mkdir -p "$APP2" && unzip -q "$WORK/gym.zip" -d "$APP2"
 php tests/fixtures/seed_v2.php "$DB_HOST" "$DB_PORT" "$DB_NAME" "$DB_USER" "$DB_PASS" "$V2P" >/dev/null || fail "seed v2 install"
@@ -585,7 +965,7 @@ req GET "/index.php?r=dashboard"
 expect "v2 install: admin is sent to the upgrade screen" bash -c "[[ '$CODE' == 303 && '$LOC' == *r=system/upgrade ]]"
 req GET "/index.php?r=system/upgrade"; T=$(csrf)
 req POST "/index.php?r=system/migrate" --data-urlencode "_csrf=$T"
-expect "v2 -> v3 migration ran" test "$(v2q "SELECT v FROM {p}settings WHERE k='schema_version'")" = 3
+expect "v2 -> v4 migrations ran" test "$(v2q "SELECT v FROM {p}settings WHERE k='schema_version'")" = 4
 expect "v2 money data intact (payment, allocation, void charge, discount)" test "$(v2q "SELECT CONCAT((SELECT SUM(amount) FROM {p}payments),'|',(SELECT SUM(amount) FROM {p}payment_allocations),'|',(SELECT status FROM {p}charges WHERE kind='manual'),'|',(SELECT discount_pct FROM {p}enrollments))")" = "300000|300000|void|10"
 expect "billing_start kept (no back-billing)" test "$(v2q "SELECT v FROM {p}settings WHERE k='billing_start'")" = "$BILL_BEFORE"
 expect "SMS defaults to the log driver after upgrade" test "$(v2q "SELECT v FROM {p}settings WHERE k='sms_driver'")" = log
@@ -599,9 +979,55 @@ done
 v2q "UPDATE {p}settings SET v='2' WHERE k='schema_version'" >/dev/null
 req GET "/index.php?r=system/upgrade"; T=$(csrf)
 req POST "/index.php?r=system/migrate" --data-urlencode "_csrf=$T"
-expect "re-running migration 003 is idempotent" test "$(v2q "SELECT v FROM {p}settings WHERE k='schema_version'")" = 3
+expect "re-running migrations 003+004 is idempotent" test "$(v2q "SELECT v FROM {p}settings WHERE k='schema_version'")" = 4
 php tests/fixtures/seed_v1.php "$DB_HOST" "$DB_PORT" "$DB_NAME" "$DB_USER" "$DB_PASS" "$V2P" --columns > "$WORK/schema-up2.txt"
-if diff -u "$WORK/schema-fresh.txt" "$WORK/schema-up2.txt" > "$WORK/schema2.diff"; then pass "v2->v3 upgraded schema == fresh v3 schema"; else fail "v2->v3 upgraded schema == fresh v3 schema"; head -30 "$WORK/schema2.diff"; fi
+if diff -u "$WORK/schema-fresh.txt" "$WORK/schema-up2.txt" > "$WORK/schema2.diff"; then pass "v2->v4 upgraded schema == fresh v4 schema"; else fail "v2->v4 upgraded schema == fresh v4 schema"; head -30 "$WORK/schema2.diff"; fi
+BASE="$OLDBASE"; JAR="$SAVEJAR"
+
+echo "== v3 -> v4 upgrade with data"
+V3P="upthree$(date +%s)_"
+APP3="$DOC/v3"; mkdir -p "$APP3" && unzip -q "$WORK/gym.zip" -d "$APP3"
+php tests/fixtures/seed_v3.php "$DB_HOST" "$DB_PORT" "$DB_NAME" "$DB_USER" "$DB_PASS" "$V3P" >/dev/null || fail "seed v3 install"
+cat > "$APP3/config/config.php" <<PHPCFG
+<?php
+return ['db' => ['host' => '$DB_HOST', 'port' => $DB_PORT, 'name' => '$DB_NAME', 'user' => '$DB_USER', 'pass' => '$DB_PASS', 'prefix' => '$V3P'],
+  'app' => ['name' => 'باشگاه نسخه سه', 'timezone' => 'Asia/Tehran', 'key' => '$(php -r 'echo bin2hex(random_bytes(32));')'], 'installed_at' => '2026-10-01 00:00:00', 'version' => '3.0.0'];
+PHPCFG
+echo "installed" > "$APP3/storage/install.lock"
+v3q() { php tests/fixtures/seed_v1.php "$DB_HOST" "$DB_PORT" "$DB_NAME" "$DB_USER" "$DB_PASS" "$V3P" --sql "$1"; }
+MONEY_BEFORE=$(v3q "SELECT CONCAT((SELECT SUM(amount) FROM {p}payments),'|',(SELECT SUM(amount) FROM {p}payment_allocations),'|',(SELECT COUNT(*) FROM {p}charges),'|',(SELECT COUNT(*) FROM {p}sms_log),'|',(SELECT COUNT(*) FROM {p}session_cancellations))")
+OLDBASE="$BASE"; BASE="http://127.0.0.1:$PORT/v3"; SAVEJAR="$JAR"; JAR="$WORK/v3.txt"
+req GET "/index.php?r=portal/login"
+expect "v3 portal answers 503 while the upgrade is pending" test "$CODE" = 503
+req GET "/index.php?r=pay/callback&t=1&k=x"
+expect "payment callback answers 503 (retry later) while the upgrade is pending" test "$CODE" = 503
+login_as admin Admin@12345
+req GET "/index.php?r=dashboard"
+expect "v3 install: admin is sent to the upgrade screen" bash -c "[[ '$CODE' == 303 && '$LOC' == *r=system/upgrade ]]"
+req GET "/index.php?r=system/upgrade"; T=$(csrf)
+req POST "/index.php?r=system/migrate" --data-urlencode "_csrf=$T"
+expect "v3 -> v4 migration ran" test "$(v3q "SELECT v FROM {p}settings WHERE k='schema_version'")" = 4
+expect "v3 money, SMS log and holidays intact" test "$(v3q "SELECT CONCAT((SELECT SUM(amount) FROM {p}payments),'|',(SELECT SUM(amount) FROM {p}payment_allocations),'|',(SELECT COUNT(*) FROM {p}charges),'|',(SELECT COUNT(*) FROM {p}sms_log),'|',(SELECT COUNT(*) FROM {p}session_cancellations))")" = "$MONEY_BEFORE"
+expect "online payment off + sandbox on after upgrade; coach pay defaults to none" test "$(v3q "SELECT CONCAT((SELECT v FROM {p}settings WHERE k='pay_gateway'),'|',(SELECT v FROM {p}settings WHERE k='pay_sandbox'),'|',(SELECT GROUP_CONCAT(DISTINCT pay_mode) FROM {p}coaches))")" = "none|1|none"
+expect "payments.method accepts online, charges.kind accepts plan" bash -c "[[ \$(php tests/fixtures/seed_v1.php '$DB_HOST' '$DB_PORT' '$DB_NAME' '$DB_USER' '$DB_PASS' '$V3P' --sql \"SELECT CONCAT(LOCATE('online', column_type) > 0) FROM information_schema.columns WHERE table_schema=DATABASE() AND table_name='${V3P}payments' AND column_name='method'\") == 1 ]]"
+for r in dashboard plans kiosk analytics "analytics&tab=payroll" pay/transactions notifications settings "athletes/show&id=1" "athletes/show&id=1&tab=plans"; do
+  req GET "/index.php?r=$r"
+  expect "upgraded v3 install: GET $r -> 200" bash -c "[[ '$CODE' == 200 ]] && grep -q 'class=\"page-title\"\\|data-kiosk' '$OUT'"
+done
+portal_login "0499370899" "Athlete@123"
+expect "v3 athlete account still signs in after the upgrade" bash -c "[[ '$CODE' == 303 && '$LOC' == *r=portal ]]"
+req GET "/index.php?r=portal"
+expect "upgraded portal home renders" bash -c "[[ '$CODE' == 200 ]] && grep -q 'portal-title' '$OUT'"
+login_as admin Admin@12345
+v3q "UPDATE {p}settings SET v='3' WHERE k='schema_version'" >/dev/null
+req GET "/index.php?r=system/upgrade"; T=$(csrf)
+req POST "/index.php?r=system/migrate" --data-urlencode "_csrf=$T"
+expect "re-running migration 004 is idempotent" test "$(v3q "SELECT v FROM {p}settings WHERE k='schema_version'")" = 4
+php tests/fixtures/seed_v1.php "$DB_HOST" "$DB_PORT" "$DB_NAME" "$DB_USER" "$DB_PASS" "$V3P" --columns > "$WORK/schema-up3.txt"
+if diff -u "$WORK/schema-fresh.txt" "$WORK/schema-up3.txt" > "$WORK/schema3.diff"; then pass "v3->v4 upgraded schema == fresh v4 schema"; else fail "v3->v4 upgraded schema == fresh v4 schema"; head -30 "$WORK/schema3.diff"; fi
+FK3=$(php tests/fixtures/seed_v1.php "$DB_HOST" "$DB_PORT" "$DB_NAME" "$DB_USER" "$DB_PASS" "$V3P" --sql "SELECT COUNT(*) FROM information_schema.referential_constraints WHERE constraint_schema=DATABASE() AND constraint_name LIKE '${V3P//_/\\_}%'")
+FKF=$(php tests/fixtures/seed_v1.php "$DB_HOST" "$DB_PORT" "$DB_NAME" "$DB_USER" "$DB_PASS" "$DB_PREFIX" --sql "SELECT COUNT(*) FROM information_schema.referential_constraints WHERE constraint_schema=DATABASE() AND constraint_name LIKE '${DB_PREFIX//_/\\_}%'")
+expect "v3->v4: same number of foreign keys as a fresh install ($FKF)" test "$FK3" = "$FKF"
 BASE="$OLDBASE"; JAR="$SAVEJAR"
 
 echo "== PHP errors"
